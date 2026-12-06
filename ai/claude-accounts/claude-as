@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# claude-as - run Claude Code with a second Claude account, sharing sessions.
+#
+#   claude-as <profile> [claude arguments...]
+#   claude-as work --resume <session-id>
+#   claude-as work auth status
+#
+# Each profile has its own config folder ~/.claude-<profile> with its own login
+# (.credentials.json) and its own .claude.json. Everything in SHARED is a symlink
+# to ~/.claude, above all `projects`, which holds every session transcript and the
+# per-project memory. So a session started with one account can be resumed with
+# the other one.
+#
+# Explain-then-run: every change on disk is printed with a one-line reason before
+# it runs. When the folder is already set up, nothing is printed and claude starts.
+#
+# Config (optional): ~/.config/claude-accounts/claude-accounts.conf, see example.conf.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: claude-as <profile> [claude arguments...]
+
+Runs claude with CLAUDE_CONFIG_DIR=~/.claude-<profile>: its own login, while
+sessions, memory, commands, skills and settings are shared with ~/.claude.
+
+  claude-as work                    start claude with the "work" account
+  claude-as work --resume <id>      continue any session with that account
+  claude-as work auth status        which account the profile is logged in with
+
+First run: creates the folder, then log in inside claude with /login.
+Open the login link in a private browser window, so the browser's current
+claude.ai login is not used by mistake.
+EOF
+}
+
+say() { printf 'claude-as: %s\n' "$*" >&2; }
+run() {  # run <reason> <command...>: print reason and command, then run it
+  local reason=$1; shift
+  say "$reason"
+  printf '    >' >&2; printf ' %q' "$@" >&2; printf '\n' >&2
+  "$@"
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  "") usage >&2; exit 2 ;;
+esac
+
+PROFILE=$1; shift
+if [[ ! "$PROFILE" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then
+  say "invalid profile name '$PROFILE' (lowercase letters, digits, _ and -)"
+  exit 2
+fi
+
+# Defaults; the config file may override them.
+SOURCE_DIR="$HOME/.claude"
+SHARED=(projects commands skills plans agents CLAUDE.md settings.json plugins)
+CLAUDE_BIN=""
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/claude-accounts/claude-accounts.conf"
+# shellcheck source=/dev/null
+[ -f "$CONF" ] && . "$CONF"
+
+TARGET="$HOME/.claude-$PROFILE"
+if [ "$(realpath -m "$TARGET")" = "$(realpath -m "$SOURCE_DIR")" ]; then
+  say "profile folder $TARGET is the shared source folder itself"
+  exit 2
+fi
+
+if [ ! -d "$TARGET" ]; then
+  run "new profile '$PROFILE': own folder for its login, readable only by you" \
+    mkdir -m 700 -- "$TARGET"
+fi
+
+for name in "${SHARED[@]}"; do
+  [ -e "$SOURCE_DIR/$name" ] || continue
+  if [ -L "$TARGET/$name" ]; then
+    continue
+  elif [ -e "$TARGET/$name" ]; then
+    say "$TARGET/$name is a real file or folder, not a link - left unchanged (not shared)"
+  else
+    run "share $name with $SOURCE_DIR" ln -s -- "$SOURCE_DIR/$name" "$TARGET/$name"
+  fi
+done
+
+# MCP servers and per-project settings live in .claude.json. Copy it once,
+# without the account entry, so claude asks for a login instead of reusing it.
+if [ ! -e "$TARGET/.claude.json" ] && [ -e "$HOME/.claude.json" ]; then
+  command -v jq >/dev/null || { say "jq is needed once to copy ~/.claude.json"; exit 1; }
+  say "copy MCP servers and project settings from ~/.claude.json, without the account entry"
+  printf '    > (umask 077; jq %q %q > %q)\n' 'del(.oauthAccount)' "$HOME/.claude.json" "$TARGET/.claude.json" >&2
+  (umask 077; set -o noclobber; jq 'del(.oauthAccount)' "$HOME/.claude.json" > "$TARGET/.claude.json")
+  say "now log in: /login inside claude, link in a private browser window"
+fi
+
+if [ -z "$CLAUDE_BIN" ]; then
+  CLAUDE_BIN=$(command -v claude) || { say "claude not found in PATH (set CLAUDE_BIN)"; exit 1; }
+fi
+
+export CLAUDE_CONFIG_DIR="$TARGET"
+exec "$CLAUDE_BIN" "$@"
