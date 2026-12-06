@@ -46,6 +46,30 @@ if [ "$1 $2" = "pr view" ] && [ -n "${GH_VIEW_OUT:-}" ]; then printf '%s\n' "$GH
 echo "error connecting to api.github.com" >&2; exit 1
 EOF
 chmod +x "$STUBS/glab" "$STUBS/gh"
+# Speicherschutz von 'wt run': systemd-run/choom protokollieren und fuehren den Rest per exec aus;
+# so legt der Test nie eine echte Scope an. systemctl meldet den User-Manager als erreichbar,
+# mit SYSTEMCTL_FAIL=1 als nicht erreichbar.
+cat > "$STUBS/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemd-run %s\n' "$*" >> "$GUARD_LOG"
+while [ $# -gt 0 ]; do case "$1" in -p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+exec "$@"
+EOF
+cat > "$STUBS/choom" <<'EOF'
+#!/usr/bin/env bash
+printf 'choom %s\n' "$*" >> "$GUARD_LOG"
+[ "$1" = "-n" ] && shift 2; [ "${1:-}" = "--" ] && shift
+exec "$@"
+EOF
+cat > "$STUBS/systemctl" <<'EOF'
+#!/usr/bin/env bash
+[ "${SYSTEMCTL_FAIL:-0}" = 1 ] && exit 1
+case " $* " in *" -p LoadState "*) printf '%s\n' "${STUB_LOADSTATE:-not-found}" ;; esac
+exit 0
+EOF
+chmod +x "$STUBS/systemd-run" "$STUBS/choom" "$STUBS/systemctl"
+export GUARD_LOG="$TMP/guard.log" WT_CGROUP_CONTROLLERS="$TMP/cgroup.controllers"
+printf 'cpu io memory pids\n' > "$WT_CGROUP_CONTROLLERS"   # wie ein User-Manager mit delegiertem memory-Controller
 export PATH="$STUBS:$PATH" FZF_LOG="$TMP/fzf.log" IDE_LOG="$TMP/ide.log" FORGE_SPY="$TMP/forge-spy.log"
 
 # ---------- Wegwerf-Repo mit zwei Worktrees ----------
@@ -1073,6 +1097,77 @@ printf '#!/usr/bin/env bash\nprintf "LISTEN 0 4096 127.0.0.1:%s 0.0.0.0:*\\n" "%
 err=$(PATH="$TMP/ss-stub:$PATH" pyrun abc-77 runserver 8001 2>&1 >/dev/null); rc=$?
 if [ "$rc" -eq 0 ] && grep -q 'runserver 8001' "$PY_LOG" && [[ "$err" != *"Port $NAMEPORT"* ]]; then ok "run mit eigener Adresse -> kein berechneter Port, keine Belegt-Pruefung darauf"
 else fail "run mit eigener Adresse -> kein berechneter Port, keine Belegt-Pruefung darauf" "rc=$rc $(cat "$PY_LOG") $err"; fi
+
+# ---------- wt run: Speicherschutz fuer runserver (eigene Scope, Grenze, zuerst opfern) ----------
+guard_clear() { : > "$GUARD_LOG"; }
+guard_clear
+err=$(pyrun abc-77 runserver 2>&1 >/dev/null); rc=$?
+if [ "$rc" -eq 0 ] && grep -qxF "systemd-run --user --scope --quiet --collect --slice=app.slice --unit=wt-runserver-$NAMEPORT -p MemoryMax=1500M -p MemorySwapMax=0 choom -n 1000 -- python manage.py runserver 127.0.0.1:$NAMEPORT" "$GUARD_LOG"
+then ok "guard: runserver laeuft in Scope wt-runserver-<port> mit MemoryMax, ohne Swap, ohne MemoryHigh"
+else fail "guard: runserver laeuft in Scope wt-runserver-<port> mit MemoryMax, ohne Swap, ohne MemoryHigh" "rc=$rc $(cat "$GUARD_LOG") $err"; fi
+if grep -qxF "choom -n 1000 -- python manage.py runserver 127.0.0.1:$NAMEPORT" "$GUARD_LOG"; then ok "guard: choom -n 1000 vor python"
+else fail "guard: choom -n 1000 vor python" "$(cat "$GUARD_LOG")"; fi
+expect_eq "guard: manage.py bekommt dieselben Argumente" "manage.py runserver 127.0.0.1:$NAMEPORT" "$(cat "$PY_LOG")"
+if [[ "$err" == *"Speicherschutz: eigene Scope wt-runserver-$NAMEPORT"*"1500M"*"RUN_GUARD=0"* ]]; then ok "guard: Hinweis nennt Scope, Grenze und Abschalter"
+else fail "guard: Hinweis nennt Scope, Grenze und Abschalter" "$err"; fi
+guard_clear; pyrun abc-77 runserver 8001 >/dev/null 2>&1
+if grep -q -- "--unit=wt-runserver-8001 " "$GUARD_LOG"; then ok "guard: eigene Adresse 8001 -> Scope wt-runserver-8001"
+else fail "guard: eigene Adresse 8001 -> Scope wt-runserver-8001" "$(cat "$GUARD_LOG")"; fi
+for sub in shell migrate; do
+  guard_clear; pyrun abc-77 "$sub" >/dev/null 2>&1
+  if [ ! -s "$GUARD_LOG" ] && [ "$(cat "$PY_LOG")" = "manage.py $sub" ]; then ok "guard: $sub laeuft ohne Scope"
+  else fail "guard: $sub laeuft ohne Scope" "$(cat "$GUARD_LOG") | $(cat "$PY_LOG")"; fi
+done
+guard_clear; err=$(SYSTEMCTL_FAIL=1 pyrun abc-77 runserver 2>&1 >/dev/null); rc=$?
+if [ "$rc" -eq 0 ] && [ ! -s "$GUARD_LOG" ] && grep -q runserver "$PY_LOG" && [[ "$err" == *"Speicherschutz aus"*"User-Manager"* ]]
+then ok "guard: User-Manager nicht erreichbar -> runserver ohne Scope, mit Hinweis"
+else fail "guard: User-Manager nicht erreichbar -> runserver ohne Scope, mit Hinweis" "rc=$rc $(cat "$GUARD_LOG") $err"; fi
+NOSD="$TMP/nosd-bin"; mkdir -p "$NOSD"   # wie macOS: kein systemd-run im PATH
+IFS=: read -ra pathdirs <<<"$TMP/python-stub:$PATH"
+for d in "${pathdirs[@]}"; do for f in "$d"/*; do
+  n=${f##*/}; [ "$n" = systemd-run ] && continue
+  [ -x "$f" ] && [ ! -e "$NOSD/$n" ] && ln -s "$f" "$NOSD/$n"
+done; done
+guard_clear; : > "$PY_LOG"; err=$(PATH="$NOSD" "$WT" run abc-77 runserver 2>&1 >/dev/null); rc=$?
+if [ "$rc" -eq 0 ] && [ ! -s "$GUARD_LOG" ] && grep -q runserver "$PY_LOG" && [[ "$err" == *"Speicherschutz aus (kein systemd-run)"* ]]
+then ok "guard: ohne systemd-run (macOS) -> runserver wie bisher"
+else fail "guard: ohne systemd-run (macOS) -> runserver wie bisher" "rc=$rc $(cat "$GUARD_LOG") $err"; fi
+cp "$HOME/.config/wt/pxrepo.conf" "$TMP/pxrepo.conf.bak"
+printf 'RUN_GUARD=0\n' >> "$HOME/.config/wt/pxrepo.conf"
+guard_clear; err=$(pyrun abc-77 runserver 2>&1 >/dev/null)
+if [ ! -s "$GUARD_LOG" ] && grep -q runserver "$PY_LOG" && [[ "$err" != *"Speicherschutz"* ]]; then ok "guard: RUN_GUARD=0 -> kein Schutz, kein Hinweis"
+else fail "guard: RUN_GUARD=0 -> kein Schutz, kein Hinweis" "$(cat "$GUARD_LOG") $err"; fi
+cp "$TMP/pxrepo.conf.bak" "$HOME/.config/wt/pxrepo.conf"   # RUN_GUARD=0 von oben zuruecknehmen
+guard_clear; pyrun abc-77 runserver 8001 --verbosity 2 >/dev/null 2>&1
+if grep -q -- "--unit=wt-runserver-8001 " "$GUARD_LOG"; then ok "guard: runserver 8001 --verbosity 2 -> Scope nach der Adresse, nicht nach der 2"
+else fail "guard: runserver 8001 --verbosity 2 -> Scope nach der Adresse, nicht nach der 2" "$(cat "$GUARD_LOG")"; fi
+guard_clear; err=$(STUB_LOADSTATE=loaded pyrun abc-77 runserver 2>&1 >/dev/null)
+if grep -Eq -- "--unit=wt-runserver-$NAMEPORT-[0-9]+ " "$GUARD_LOG" && grep -q runserver "$PY_LOG"; then ok "guard: Unit-Name belegt -> eindeutiger Name, Server startet"
+else fail "guard: Unit-Name belegt -> eindeutiger Name, Server startet" "$(cat "$GUARD_LOG") $err"; fi
+printf 'cpu io pids\n' > "$WT_CGROUP_CONTROLLERS"
+guard_clear; err=$(pyrun abc-77 runserver 2>&1 >/dev/null)
+if [ ! -s "$GUARD_LOG" ] && grep -q runserver "$PY_LOG" && [[ "$err" == *"Speicherschutz aus (memory-Controller"* ]]; then ok "guard: memory-Controller nicht delegiert -> ohne Scope, mit Hinweis"
+else fail "guard: memory-Controller nicht delegiert -> ohne Scope, mit Hinweis" "$(cat "$GUARD_LOG") $err"; fi
+printf 'cpu io memory pids\n' > "$WT_CGROUP_CONTROLLERS"
+for bad in 'RUN_MEMORY_MAX="1500MB"' 'RUN_MEMORY_MAX=""' 'RUN_MEMORY_SWAP_MAX="viel"' 'RUN_MEMORY_HIGH="1 G"' 'RUN_OOM_SCORE=-5' 'RUN_OOM_SCORE=1001'; do
+  cp "$TMP/pxrepo.conf.bak" "$HOME/.config/wt/pxrepo.conf"; printf '%s\n' "$bad" >> "$HOME/.config/wt/pxrepo.conf"
+  guard_clear; err=$(pyrun abc-77 runserver 2>&1 >/dev/null); rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -s "$GUARD_LOG" ] && grep -q runserver "$PY_LOG" && [[ "$err" == *"Speicherschutz aus ("*"ungueltig"* ]]; then ok "guard: $bad -> Server startet ohne Schutz, Hinweis ungueltig"
+  else fail "guard: $bad -> Server startet ohne Schutz, Hinweis ungueltig" "rc=$rc $(cat "$GUARD_LOG") $err"; fi
+done
+cp "$TMP/pxrepo.conf.bak" "$HOME/.config/wt/pxrepo.conf"
+rm -f "$NOSD/uname"   # Symlink aufs echte uname zuerst entfernen, sonst schriebe '>' durch ihn hindurch
+printf '#!/usr/bin/env bash\necho Darwin\n' > "$NOSD/uname"; chmod +x "$NOSD/uname"   # macOS: still, kein Hinweis bei jedem Start
+guard_clear; : > "$PY_LOG"; err=$(PATH="$NOSD" "$WT" run abc-77 runserver 2>&1 >/dev/null); rc=$?
+if [ "$rc" -eq 0 ] && [ ! -s "$GUARD_LOG" ] && grep -q runserver "$PY_LOG" && [[ "$err" != *"Speicherschutz"* ]]; then ok "guard: macOS -> runserver wie bisher, ohne Hinweis"
+else fail "guard: macOS -> runserver wie bisher, ohne Hinweis" "rc=$rc $(cat "$GUARD_LOG") $err"; fi
+rm "$NOSD/uname"; ln -s "$(command -v uname)" "$NOSD/uname"
+cp "$TMP/pxrepo.conf.bak" "$HOME/.config/wt/pxrepo.conf"
+printf 'RUN_MEMORY_HIGH="1G"\nRUN_MEMORY_MAX="2G"\nRUN_MEMORY_SWAP_MAX="256M"\nRUN_OOM_SCORE=500\n' >> "$HOME/.config/wt/pxrepo.conf"
+guard_clear; pyrun abc-77 runserver >/dev/null 2>&1
+if grep -q -- "-p MemoryHigh=1G -p MemoryMax=2G -p MemorySwapMax=256M choom -n 500 -- " "$GUARD_LOG"; then ok "guard: Grenzen und oom-Wert aus der Konfig"
+else fail "guard: Grenzen und oom-Wert aus der Konfig" "$(cat "$GUARD_LOG")"; fi
+cp "$TMP/pxrepo.conf.bak" "$HOME/.config/wt/pxrepo.conf"
 
 # --mr ohne Nummer: MR zum ausgecheckten Branch suchen (glab/gh als Stub)
 mkdir -p "$TMP/forge-stub"

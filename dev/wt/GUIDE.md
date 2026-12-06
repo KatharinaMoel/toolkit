@@ -237,10 +237,17 @@ Without an active venv, wt falls back to `RUN_PYTHON`, says
 * Python-Umgebung: aktives venv ~/src/myproject/.venv-3.12
     Interpreter: ~/src/myproject/.venv-3.12/bin/python
     Version:     Python 3.12.x
+* Speicherschutz: eigene Scope wt-runserver-8042, Ende bei 1500M (Swap 0), bei Speichermangel zuerst beendet (RUN_GUARD=0 schaltet ab)
 * manage.py im Worktree mp-mr-42 ausfuehren (Ctrl+C beendet den Server)
-  > cd ~/src/myproject-worktrees/mp-mr-42 && python
-      app/manage.py runserver 127.0.0.1:8042 --settings=app.settings_review
+  > cd ~/src/myproject-worktrees/mp-mr-42 && systemd-run --user --scope --quiet
+      --collect --slice=app.slice --unit=wt-runserver-8042 -p MemoryMax=1500M -p
+      MemorySwapMax=0 choom -n 1000 -- python app/manage.py runserver
+      127.0.0.1:8042 --settings=app.settings_review
 ```
+
+The `systemd-run … choom -n 1000 --` part is the memory guard (Linux only): the
+server gets its own scope, ends alone above 1500M and goes first when the machine
+runs out of memory. On macOS, or with `RUN_GUARD=0`, the line starts with `python`.
 
 What happened: the port is `PORT_BASE + (MR number mod 1000)`, so several reviews
 run side by side (MR 43 gets 8043; MR 1042 would also get 8042, and wt refuses to

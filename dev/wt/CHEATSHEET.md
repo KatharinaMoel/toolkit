@@ -37,7 +37,7 @@ Gelten für `path`, `cd`, `ide`, `run`. `setup` nimmt alle außer dem Hauptordne
 
 | Befehl | Was er tut |
 |---|---|
-| `wt run .` | `manage.py runserver` im Worktree, in dem du stehst. Port: Hauptordner `PORT_BASE` (8000), MR-Ordner 8000 + nr mod 1000, `wt run 938` über den MR-Branch ebenso 8938, sonst fest 9xxx aus dem Ordnernamen; belegt → Abbruch. DB: Shim da → Kopie, sonst Stamm-DB (wt sagt es vorher) |
+| `wt run .` | `manage.py runserver` im Worktree, in dem du stehst. Port: Hauptordner `PORT_BASE` (8000), MR-Ordner 8000 + nr mod 1000, `wt run 938` über den MR-Branch ebenso 8938, sonst fest 9xxx aus dem Ordnernamen; belegt → Abbruch. DB: Shim da → Kopie, sonst Stamm-DB (wt sagt es vorher). Linux: eigene Scope mit Speichergrenze, bei Speichermangel stirbt der Server zuerst (`RUN_GUARD=0` aus) |
 | `wt run . --mr` | dasselbe, Port vom offenen MR/PR zum Branch (`glab`/`gh`-Abfrage); `--mr <nr>` ohne Netz, `--port <n>` fest, `runserver 0.0.0.0:9000` eigene Adresse |
 | `wt run . migrate` | beliebiger `manage.py`-Befehl mit denselben Settings: `migrate`, `makemigrations`, `shell`, `showmigrations`, `test` … Ohne DB-Kopie warnt wt vor `migrate` auf der Stamm-DB |
 | `wt run @` | Server im Hauptordner (Port 8000, Stamm-DB) |
@@ -97,6 +97,10 @@ selbst an, bevor sie laufen; Port-Berechnung, Port-Prüfung und das Lesen des Sh
 - `H` = Hauptordner, z. B. `~/src/myproject`
 - `W` = der Worktree, z. B. `~/src/myproject-worktrees/abc-mr-813`
 - `P` = `python` des aktiven venv, sonst `RUN_PYTHON`, z. B. `H/.venv/bin/python`
+- `G` = Speicherschutz, steht nur vor `runserver` (nur Linux, abschaltbar mit `RUN_GUARD=0`, unter macOS leer):
+  `systemd-run --user --scope --quiet --collect --slice=app.slice --unit=wt-runserver-<port> -p MemoryMax=1500M -p MemorySwapMax=0 choom -n 1000 --`.
+  Bei Speichermangel stirbt der Server zuerst, über 1500M nur er. Neu starten mit demselben Befehl.
+  Ist der Unit-Name belegt, hängt wt `-<pid>` an; ist ein Wert in der Konfig ungültig, startet der Server ohne Schutz.
 
 **Faustregel Datenbank:** Liegt der Shim `app/settings_review.py` im Worktree, läuft alles mit
 `--settings=app.settings_review` auf der DB-Kopie, sonst mit `--settings=app.settings_local`
@@ -170,15 +174,15 @@ echo app/settings_review.py >> H/.git/info/exclude                   # nur beim 
 echo $((9000 + $(printf '%s' abc-feature-x | cksum | cut -d' ' -f1) % 1000))
 ss -tln | grep ':<port> '                                            # belegt: wt bricht ab
 # ohne DB-Kopie (Stamm-DB):
-cd W && P app/manage.py runserver 127.0.0.1:<port> --settings=app.settings_local
+cd W && G P app/manage.py runserver 127.0.0.1:<port> --settings=app.settings_local
 # mit DB-Kopie (Shim in W):
-cd W && P app/manage.py runserver 127.0.0.1:<port> --settings=app.settings_review
+cd W && G P app/manage.py runserver 127.0.0.1:<port> --settings=app.settings_review
 ```
 
 ### `wt run @`
 
 ```bash
-cd H && P app/manage.py runserver 127.0.0.1:8000 --settings=app.settings_local
+cd H && G P app/manage.py runserver 127.0.0.1:8000 --settings=app.settings_local
 ```
 
 ### `wt run . --mr`
@@ -205,7 +209,7 @@ git -C H worktree list --porcelain                                   # Worktree 
 
 ```bash
 # nach wt new --mr 813 --db (Shim da):
-cd ~/src/myproject-worktrees/abc-mr-813 && P app/manage.py runserver 127.0.0.1:8813 --settings=app.settings_review
+cd ~/src/myproject-worktrees/abc-mr-813 && G P app/manage.py runserver 127.0.0.1:8813 --settings=app.settings_review
 # jeder andere manage.py-Befehl mit denselben Settings (ohne Shim: app.settings_local, verändert die Stamm-DB):
 cd W && P app/manage.py migrate --settings=app.settings_review
 cd W && P app/manage.py makemigrations --settings=app.settings_review   # schreibt Migrationsdateien in W

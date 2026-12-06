@@ -160,6 +160,11 @@ SYNC_BRANCHES=()               # Branches, die 'wt sync' vorspult; leer = TARGET
 RUN_MANAGE="manage.py"         # Pfad zu manage.py im Worktree (fuer 'wt run')
 RUN_SETTINGS=""                # Settings-Modul fuer 'wt run'; leer = nichts anhaengen
 RUN_PYTHON=""                  # Interpreter fuer 'wt run', wenn kein venv aktiv ist (relativ zum Hauptbaum oder absolut)
+RUN_GUARD=1                    # runserver unter Linux in eigener systemd-Scope mit Speichergrenze, bei Speichermangel zuerst beendet; 0 = aus
+RUN_MEMORY_HIGH=""             # optional: ab hier bremst der Kernel (systemd MemoryHigh); leer = aus, denn ohne Swap friert der Server dort ein statt zu enden
+RUN_MEMORY_MAX="1500M"         # harte Grenze: darueber beendet der Kernel nur den Server (systemd MemoryMax)
+RUN_MEMORY_SWAP_MAX="0"        # Swap fuer den Server (systemd MemorySwapMax); 0 = nicht auslagern, sonst greift MemoryMax nie (zaehlt nur RAM)
+RUN_OOM_SCORE=1000             # oom_score_adj des Servers (1000 = als erster Prozess opfern)
 IDE_CMD="pycharm"              # Befehl fuer 'wt ide'; bekommt den Ordner als Argument
 unset WT_PREFIX   # Repo-Kuerzel vor jedem Worktree-Ordner (abc -> abc-mr-721); nur die Konfig zaehlt:
                   # ungesetzt erinnert 'wt new' daran, WT_PREFIX="" schaltet die Erinnerung ab
@@ -891,6 +896,8 @@ wt run <ziel> [manage.py-Argumente] [--port N] [--mr [nr]]
   wt run feat/x showmigrations  im Worktree des Branchs feat/x
 
   'runserver' ohne Adresse bekommt automatisch 127.0.0.1:<port>.
+  Unter Linux laeuft runserver in eigener Scope wt-runserver-<port>: ueber RUN_MEMORY_MAX (1500M)
+  endet nur der Server, bei Speichermangel stirbt er zuerst. RUN_GUARD=0 in der Konfig schaltet ab.
 EOF
 }
 
@@ -951,6 +958,43 @@ own_copy() { # $1 = worktree-pfad -> DB-Kopie, die ihm gehoert: aus dem Shim, so
   nr=$(mr_number "$(basename "$1")")
   if [ -n "$nr" ]; then printf '%s
 ' "${DB_COPY_PREFIX}${nr}"; fi
+}
+
+guard_prefix() { # $1 = Port oder Adresse -> Befehlsanfang fuer den Speicherschutz, leer ohne Schutz; Hinweis auf stderr
+  # Nur Linux mit erreichbarem systemd-User-Manager, delegiertem memory-Controller und choom (util-linux).
+  # Sonst - macOS (still), ssh ohne Sitzung, Container - laeuft runserver wie bisher. systemd-run --scope
+  # und choom starten den Befehl per exec im selben Prozess: Arbeitsordner, Kommandozeile, Umgebung,
+  # Ctrl+C und die Ausgabe bleiben gleich. Alles, woran der Start scheitern koennte (ungueltiger Wert,
+  # Unit-Name belegt), wird vorher geprueft: lieber ohne Schutz starten als gar nicht.
+  [ "$RUN_GUARD" = "1" ] || return 0
+  [ "$(uname -s)" = "Linux" ] || return 0
+  local why="" size='^([0-9]+[KMGT]?|[0-9]+%|infinity)$'
+  local ctl="${WT_CGROUP_CONTROLLERS:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers}"
+  if ! command -v systemd-run >/dev/null 2>&1; then why="kein systemd-run"
+  elif ! command -v choom >/dev/null 2>&1; then why="kein choom"
+  elif ! systemctl --user show-environment >/dev/null 2>&1; then why="systemd-User-Manager nicht erreichbar"
+  elif [ -r "$ctl" ] && ! grep -qw memory "$ctl"; then why="memory-Controller nicht an den User-Manager delegiert"
+  elif ! re_ascii "$RUN_MEMORY_MAX" "$size"; then why="RUN_MEMORY_MAX '$RUN_MEMORY_MAX' ungueltig, z. B. 1500M"
+  elif ! re_ascii "$RUN_MEMORY_SWAP_MAX" "$size"; then why="RUN_MEMORY_SWAP_MAX '$RUN_MEMORY_SWAP_MAX' ungueltig, z. B. 0"
+  elif [ -n "$RUN_MEMORY_HIGH" ] && ! re_ascii "$RUN_MEMORY_HIGH" "$size"; then why="RUN_MEMORY_HIGH '$RUN_MEMORY_HIGH' ungueltig"
+  elif ! re_ascii "$RUN_OOM_SCORE" '^[0-9]+$' || [ "$RUN_OOM_SCORE" -gt 1000 ]; then why="RUN_OOM_SCORE '$RUN_OOM_SCORE' ungueltig, 0 bis 1000"
+  fi
+  if [ -n "$why" ]; then
+    note "Speicherschutz aus ($why) - runserver laeuft ohne Grenze"
+    return 0
+  fi
+  local unit="wt-runserver-${1##*:}"
+  re_ascii "$unit" '^wt-runserver-[0-9]+$' || unit="wt-runserver"
+  # Belegt (zweiter Server mit gleichem Port auf anderer Adresse, Rest einer alten Scope): eindeutiger Name,
+  # sonst bricht systemd-run mit "already loaded" ab und der Server startet gar nicht.
+  if [ "$(systemctl --user show -p LoadState --value "$unit.scope" 2>/dev/null)" != "not-found" ]; then
+    unit="$unit-$$"
+  fi
+  local high=""
+  [ -z "$RUN_MEMORY_HIGH" ] || high=$(printf -- ' -p MemoryHigh=%q' "$RUN_MEMORY_HIGH")
+  note "Speicherschutz: eigene Scope $unit, Ende bei $RUN_MEMORY_MAX (Swap $RUN_MEMORY_SWAP_MAX), bei Speichermangel zuerst beendet (RUN_GUARD=0 schaltet ab)"
+  printf 'systemd-run --user --scope --quiet --collect --slice=app.slice --unit=%q%s -p MemoryMax=%q -p MemorySwapMax=%q choom -n %q -- ' \
+    "$unit" "$high" "$RUN_MEMORY_MAX" "$RUN_MEMORY_SWAP_MAX" "$RUN_OOM_SCORE"
 }
 
 cmd_run() {
@@ -1047,9 +1091,14 @@ cmd_run() {
   note "Python-Umgebung: $src"
   printf '    Interpreter: %s\n    Version:     %s\n' "$pyfile" "$pyver" >&2
 
-  local quoted
+  local quoted guard="" addr="$port"
   quoted=$(printf ' %q' "${args[@]}")
-  run "cd $(q "$wtpath") && $(q "$py") $RUN_MANAGE$quoted" \
+  if [ "${args[0]}" = "runserver" ]; then
+    # Port von wt, sonst die erste Adresse (nicht die letzte Zahl: '--verbosity 2')
+    [ -n "$addr" ] || for a in "${args[@]:1}"; do [[ "$a" =~ ^([0-9.]+:)?[0-9]+$ ]] && { addr="$a"; break; }; done
+    guard=$(guard_prefix "$addr")
+  fi
+  run "cd $(q "$wtpath") && $guard$(q "$py") $RUN_MANAGE$quoted" \
       "manage.py im Worktree $(basename "$wtpath") ausfuehren (Ctrl+C beendet den Server)"
 }
 

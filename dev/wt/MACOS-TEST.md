@@ -76,6 +76,14 @@ kill %1
 Verify: `Fehler: auf Port 8000 lauscht schon ein Server …` (port 8000 is taken).
 `wt` stops before it would start `manage.py`.
 
+The memory guard is Linux-only and silent on a Mac. With the port free again:
+
+```bash
+"$WT" run @ 2>&1 | grep -c Speicherschutz
+```
+
+Verify: `0` (the demo has no `manage.py`, so Python fails right after; that is expected).
+
 ## 7. Running server blocks `wt drop` (lsof instead of /proc)
 
 ```bash

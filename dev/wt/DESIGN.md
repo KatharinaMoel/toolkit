@@ -286,6 +286,42 @@ with a note before the start and a clear warning before `migrate`. Without
 `SETTINGS_SHIM_PATH` the old behaviour stays: `RUN_SETTINGS` is always
 appended. An explicit `--settings` is never touched. No new config key.
 
+### Memory guard for `runserver`
+
+Context (06.12.2026): the laptop (23 GB, zram swap only) froze for minutes and
+the kernel OOM killer ended a desktop app. The dev server was not the cause
+(~240 MB), but it is the one process that can always be restarted, so it should
+go first and never take the machine with it.
+
+Options: (a) `choom -n 1000` only - sets the order but no limit, and acts only
+after the minutes of thrashing; (b) a `ulimit -v` - counts virtual memory, which
+Python and its libraries reserve far beyond what they use; (c) a systemd scope
+with `MemoryMax` plus `choom` - exact cgroup limit, own scope under app.slice
+(out of whatever cgroup the terminal or IDE sits in), order via oom_score_adj.
+Chosen: (c), only for `runserver`, only when `systemd-run`, `choom` and the user
+manager (`systemctl --user show-environment`) are there; otherwise as before with
+a note. Both tools `exec` the command, so cwd, argv, Ctrl+C and output stay the
+same, and the `wt drop` server check (cwd + `manage.py` in argv) still works.
+
+Found in the hand test, not by the stubbed tests: `MemoryMax` counts RAM only,
+so without `MemorySwapMax=0` the server just moved into zram; and with
+`MemoryHigh` set, a process that cannot swap is throttled almost to a halt at
+that line instead of being killed. Hence swap 0 and `RUN_MEMORY_HIGH` empty by
+default.
+
+From the review (devil's advocate), checked by hand: systemd-run fails hard on
+a scope name that is still loaded ("already loaded", e.g. a second server on the
+same port with another address, or a stale scope) and on a value it cannot parse
+(`MemoryMax=1500MB`) - and then the server does not start at all. So everything
+that can fail is checked before: the limits and the oom value against a pattern,
+the memory controller in the user manager's `cgroup.controllers`, and the scope
+name via `systemctl --user show -p LoadState` (taken → `-<pid>` appended). On a
+failed check the server starts unguarded with a note: a dev server that does not
+start is worse than one without a limit. On macOS the guard stays silent instead
+of printing a note on every start. Price: a server above the limit dies with exit 137 instead of slowing
+down; a raised oom_score_adj also makes it the first victim when something
+else fills the memory.
+
 ### Locked template
 
 Without a copy the server runs on the main DB, which is also `DB_TEMPLATE`;
@@ -321,6 +357,9 @@ No abort in advance.
 - The open-IDE warning knows JetBrains IDEs only and lags behind the IDE by
   its save interval (minutes).
 - `has_addr` does not recognise `localhost:8001` or `[::]:8000`.
+  It also takes a number that belongs to an option as an address
+  (`runserver --verbosity 2`) and then appends no port; found in the review of
+  the memory guard, older than it, not fixed.
 - The `migrate` warning only fires when `migrate` is the first argument.
 - Number targets via the forge: a GitHub PR from a fork reports the fork's
   branch name (`headRefName`); a local branch with another name is not found.
@@ -330,6 +369,9 @@ No abort in advance.
 - `wt drop` on a worktree with submodules or a locked one (`git worktree
   lock`): `git status` is clean, so the links go before `git worktree remove`
   refuses (a locked one even with `--force`). `wt setup .` brings the links back.
+
+- The memory guard needs systemd and util-linux `choom`; on macOS there is no
+  limit. The tests stub both, so the real scope is checked only by hand.
 
 ## Verification
 

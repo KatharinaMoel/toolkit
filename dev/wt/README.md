@@ -186,6 +186,17 @@ alone.
 `wt run` uses the active venv (`python`); without one it falls back to `RUN_PYTHON`
 from the config (relative to the main checkout, e.g. its venv), then to `python` from PATH.
 
+On Linux, `wt run … runserver` starts the server in its own systemd scope
+`wt-runserver-<port>` with a memory limit (`RUN_MEMORY_MAX`, default 1500M, no
+swap) and `oom_score_adj` 1000: a leaking dev server ends alone, and on a full
+machine it goes first instead of the IDE or the desktop. Restart it with the same
+command. Without `systemd-run`, `choom` or a reachable user manager (macOS, ssh)
+it starts as before and says so (on macOS silently); `RUN_GUARD=0` turns it off.
+An invalid limit in the config or a scope name already in use never blocks the
+start: the first starts unguarded with a note, the second gets a unique name.
+The start command that `wt new` prints as a hint calls `manage.py` directly and
+has no guard; `wt run <nr>` has.
+
 Explanations go to **stderr**, results to **stdout** — so `cd "$(wt path 42)"`
 and other substitutions stay clean.
 
@@ -334,6 +345,9 @@ If `WT_PREFIX` is unset in every config, `wt` uses plain folder names and `wt ne
 - The process checks of `wt drop` (running server, other processes) read `/proc`
   on Linux and ask `lsof` elsewhere; with neither they find nothing and do not
   block. The open-IDE warning needs `/proc` (Linux only)
+- Optional on Linux: the memory guard of `wt run … runserver` needs `systemd-run`
+  with a running user manager and `choom` (util-linux); without them the server
+  starts unguarded with a note
 - `wt pick` and argument-less `wt cd` / `wt ide` need [fzf](https://github.com/junegunn/fzf)
 - `--db` steps additionally need Docker **or** Podman (docker CLI emulation)
   with a running Postgres container
@@ -365,6 +379,7 @@ the stand-in only when the tool or option is missing — on Linux nothing change
 | `setsid -f` | `nohup … &` | `wt ide`: start the IDE in the background |
 | `ss -tln` | `lsof -nP -iTCP:<port> -sTCP:LISTEN` | `wt run`: is the port taken? |
 | `/proc/<pid>/cwd` | `lsof -d cwd` + `ps -o args=` | `wt drop`: processes inside the worktree |
+| `systemd-run` + `choom` | none, silently skipped | `wt run`: memory guard for `runserver` |
 
 Requirements on a Mac:
 
