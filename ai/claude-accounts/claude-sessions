@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""claude-sessions - recent Claude Code sessions of every account and app, with
+the command to continue each one.
+
+Read-only, standard library only, no network. Sources:
+  transcripts  ~/.claude/projects and every other ~/.claude*/projects that is not
+               a link to it (and $CLAUDE_CONFIG_DIR/projects)
+  title        custom-title / ai-title record in the transcript, else the title
+               the desktop app keeps in ~/.config/Claude*/claude-code-sessions/,
+               else the first prompt
+  account      session-owner record in the transcript, shown by the short name
+               from ~/.config/claude-accounts/accounts ("<id-prefix> <name>")
+
+The transcript format is internal to Claude Code (observed with 2.1.337 on
+2026-12-06, not documented); missing fields are tolerated, never guessed.
+
+Usage:
+  claude-sessions              # last 2 days
+  claude-sessions 7            # last 7 days
+  claude-sessions 7 review     # only sessions whose title or folder contains "review"
+"""
+import json
+import os
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+
+def config_home() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+
+
+def account_names() -> dict:
+    """id prefix -> short name, from lines "<id-prefix> <name>"; # starts a comment."""
+    names = {}
+    try:
+        text = (config_home() / "claude-accounts" / "accounts").read_text()
+    except OSError:
+        return names
+    for line in text.splitlines():
+        parts = line.split("#", 1)[0].split()
+        if len(parts) >= 2:
+            names[parts[0][:8]] = parts[1]
+    return names
+
+
+def project_dirs() -> list:
+    home = Path.home()
+    candidates = [home / ".claude" / "projects", *sorted(home.glob(".claude*/projects"))]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        candidates.append(Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects")
+    dirs, seen = [], set()
+    for cand in candidates:
+        if not cand.is_dir():
+            continue
+        real = cand.resolve()
+        if real not in seen:
+            seen.add(real)
+            dirs.append(cand)
+    return dirs
+
+
+def desktop_entries(names: dict) -> dict:
+    """session id -> (title, app, account name) from the desktop apps' session lists."""
+    result = {}
+    for app_dir in sorted(config_home().glob("Claude*")):
+        suffix = app_dir.name[len("Claude"):].lstrip("-")
+        app = f"desktop {suffix}" if suffix else "desktop"
+        for f in app_dir.glob("claude-code-sessions/*/*/local_*.json"):
+            account = f.parent.parent.name[:8]
+            try:
+                data = json.loads(f.read_text(errors="replace"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            sid = data.get("cliSessionId") if isinstance(data, dict) else None
+            if sid:
+                result[sid] = (data.get("title") or "", app, names.get(account, account))
+    return result
+
+
+def read_transcript(path: Path) -> tuple:
+    """(title, cwd, account id prefix, last ISO timestamp); missing fields stay empty."""
+    title = ai_title = cwd = account = last = first_prompt = ""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"type"' not in line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                kind = rec.get("type")
+                if kind == "custom-title":
+                    title = rec.get("customTitle") or title
+                elif kind == "ai-title":
+                    ai_title = rec.get("aiTitle") or rec.get("title") or ai_title
+                elif kind == "session-owner":
+                    account = str(rec.get("accountUuid") or "")[:8] or account
+                if rec.get("timestamp"):
+                    last = max(last, str(rec["timestamp"]))
+                if not cwd and rec.get("cwd"):
+                    cwd = str(rec["cwd"])
+                if not first_prompt and kind == "user":
+                    content = (rec.get("message") or {}).get("content")
+                    if isinstance(content, str) and content.strip() and not content.startswith("<"):
+                        first_prompt = content.strip().splitlines()[0][:60]
+    except OSError:
+        pass
+    return (title or ai_title or first_prompt), cwd, account, last
+
+
+def to_epoch(iso: str, fallback: float) -> float:
+    """Time of the last record; a file's mtime can jump when files are copied."""
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return fallback
+
+
+def parse_args(argv: list) -> tuple:
+    days, words = 2.0, []
+    for arg in argv:
+        if arg in ("-h", "--help"):
+            print(__doc__.split("Usage:", 1)[1].strip("\n"))
+            sys.exit(0)
+        try:
+            days = float(arg)
+        except ValueError:
+            words.append(arg)
+    return days, " ".join(words).lower()
+
+
+def main(argv: list) -> int:
+    days, needle = parse_args(argv)
+    limit = time.time() - days * 86400
+    names = account_names()
+    desktop = desktop_entries(names)
+    main_dir = (Path.home() / ".claude" / "projects").resolve()
+
+    rows = []
+    for pdir in project_dirs():
+        for path in pdir.glob("*/*.jsonl"):
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if mtime < limit:  # cheap filter first: a newer last record implies a newer mtime
+                continue
+            title, cwd, account, last = read_transcript(path)
+            when = to_epoch(last, mtime)
+            if when < limit:
+                continue
+            d_title, app, d_account = desktop.get(path.stem, ("", "terminal", ""))
+            title = title or d_title or "(untitled)"
+            if needle and needle not in f"{title} {cwd}".lower():
+                continue
+            account_name = names.get(account, account) or d_account or "?"
+            rows.append((when, path.stem, title, cwd, app, account_name, pdir))
+
+    if not rows:
+        print(f"No sessions in the last {days:g} days.")
+        return 0
+    for when, sid, title, cwd, app, account_name, pdir in sorted(rows):
+        note = "" if pdir.resolve() == main_dir else f"  [stored in {pdir}]"
+        print(f"{time.strftime('%d.%m. %H:%M', time.localtime(when))}  {title[:60]}")
+        print(f"         {app}, account: {account_name}{note}")
+        print(f"         cd {cwd or '~'} && claude --resume {sid}")
+    print(f"\n{len(rows)} sessions. Other account: claude-as <profile> --resume <id>"
+          " - only if the session is not running anywhere.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

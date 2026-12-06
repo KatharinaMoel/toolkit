@@ -1,0 +1,9 @@
+# Short names for Claude accounts, read by claude-sessions - anonymized example.
+# Copy to ~/.config/claude-accounts/accounts and adjust.
+#
+# One account per line: the first 8 characters of its account id, then a name.
+# The id is in every transcript's "session-owner" record (accountUuid), and in
+# the folder names under ~/.config/Claude/claude-code-sessions/. Ids only, no
+# e-mail addresses.
+0a1b2c3d  main
+4e5f6a7b  work
