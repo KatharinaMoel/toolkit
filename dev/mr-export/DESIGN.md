@@ -132,6 +132,20 @@ Each entry: the options, the choice, why, and what it costs.
   and their remote-tracking refs may be stale on purpose.
 - Cost: refs that `git gc` keeps alive; `git for-each-ref refs/mr-export` lists them,
   `git update-ref -d` removes them.
+  The wildcard fetches the refs of merged and closed MRs too, and nothing is pruned:
+  a target branch deleted on the server keeps its old ref here.
+
+## MR page: local refs first, GitLab second
+
+- Options: commands that fetch from GitLab; commands on `refs/mr-export/*`; both.
+- Choice: both, local first. The GitLab line fetches into the same refs, so the
+  commands above it stay valid afterwards. The branch is made as `mr-<iid>`.
+- Why: the page exists for the time GitLab is down, and a fetch from GitLab fails
+  then. A local branch with the MR's source name may hold another state; reusing
+  its name would hide that.
+- Cost: the refs live only in the clone the timer reads, and they show the last run
+  that read Git, not the snapshot on screen: the page names its head sha and how to
+  compare. When a run could not read Git for an MR, the page says so.
 
 ## "In target" by content, not only by ancestry
 
