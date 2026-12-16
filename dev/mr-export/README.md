@@ -145,7 +145,8 @@ flatpak override --user --reset com.google.Chrome     # to take it back
   updated. GitLab does not document how it breaks ties, so this order may differ
   from GitLab's within one priority. Snapshots without `labels.json` (older ones, or
   when the labels could not be read) put MRs with a label from `top_labels` first
-  instead. A switch sorts by *Updated* only.
+  instead. A switch sorts by *Milestone due date* (earliest first, MRs without one last,
+  the order above within one date) or by *Updated* only.
 - **Filters:** author and reviewer selects; a chip per label with its count, in
   priority order, plus *drafts*, *already merged* and *open threads*; the text box
   also finds milestones. All filters combine, and the page keeps them in the URL
@@ -163,7 +164,10 @@ flatpak override --user --reset com.google.Chrome     # to take it back
   with the number of incomplete MRs; a failed newer attempt is named on top as well.
 
 Each MR page has the description with its images, the threads (with file and
-line), the system activity, the `git` commands to look at the code without GitLab,
+line), the system activity, the `git` commands to look at the code without GitLab
+(on the refs under `refs/mr-export/` of the clone the timer reads: they work while
+GitLab is down and hold the state of the last run that read Git; `git switch -c mr-<iid>`
+makes a new branch, so a local branch of the MR's name is never reused by accident),
 and the diff — one block per file; long files, very long lines and very large MRs
 are cut (the rest of the files stay listed with their counts) next to the full
 `git diff` command.

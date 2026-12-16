@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import diffview, lastrun
+from . import diffview, gitstate, lastrun
 from .snapshot import UPLOAD_RE, MergeRequest, Snapshot, file_name, keep_locally, safe_upload
 
 CSS = """
@@ -104,9 +104,14 @@ FILTER_JS = """
     catch (e) { location.replace('#' + hash); }
   }
   function apply() {
-    var rows = Array.prototype.slice.call(tbody.rows), byUpdated = sel.sort.value === 'updated';
+    var rows = Array.prototype.slice.call(tbody.rows), order = sel.sort.value;
     rows.sort(function (a, b) {
-      return byUpdated ? b.dataset.updated - a.dataset.updated : a.dataset.rank - b.dataset.rank;
+      if (order === 'updated') return b.dataset.updated - a.dataset.updated;
+      if (order === 'due') {   // earliest milestone due date first, none last; then the usual order
+        var x = a.dataset.due, y = b.dataset.due;
+        if (x !== y) return !x ? 1 : !y ? -1 : x < y ? -1 : 1;
+      }
+      return a.dataset.rank - b.dataset.rank;
     });
     var q = input.value.toLowerCase(), au = sel.author.value, rv = sel.reviewer.value, keys = pressed();
     rows.forEach(function (tr) {
@@ -369,7 +374,8 @@ def controls_html(snap: Snapshot) -> str:
     return ('<div class="controls">'
             '<input type="search" id="filter" placeholder="Filter: title, branch, person, label, milestone …" '
             'aria-label="Filter">'
-            + select_html("sort", "Sort", [("priority", first), ("updated", "Updated")])
+            + select_html("sort", "Sort", [("priority", first), ("due", "Milestone due date"),
+                                          ("updated", "Updated")])
             + select_html("author", "Author", [("", "anyone")] + [(a, a) for a in authors])
             + select_html("reviewer", "Reviewer", [("", "anyone")] + [(r, r) for r in reviewers])
             + "</div>")
@@ -481,10 +487,40 @@ def render_mr(snap: Snapshot, mr: MergeRequest) -> str:
     d = mr.data
     target, iid = d.get("target_branch") or "dev", mr.iid
     appr, appr_cls = approval_text(mr)
-    base = shlex.quote(f"origin/{target}")   # branch names may hold shell characters
-    git = (f"git fetch origin refs/merge-requests/{iid}/head:refs/remotes/origin/mr/{iid}\n"
-           f"git log --oneline {base}..origin/mr/{iid}\n"
-           f"git diff {base}...origin/mr/{iid}")
+    # branch names may hold shell characters; the head sha comes from GitLab: only plain hex is used
+    local_base = shlex.quote(gitstate.head_ref(target))
+    local_head = gitstate.mr_ref(iid)
+    full_sha = d.get("sha") or ""
+    full_sha = full_sha if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", full_sha) else ""
+    sha = full_sha[:12]
+    emergency = (mr.git_state or {}).get("emergency_branch")
+    local_git = (f"git log --oneline {local_base}..{local_head}\n"
+                 + (f"git log --oneline {shlex.quote(gitstate.head_ref(emergency))}..{local_head}\n"
+                    if emergency else "")
+                 + f"git diff {local_base}...{local_head}\n"
+                 f"git switch -c mr-{iid} {local_head}")
+    # the same refs as a run fetches them, so the commands above stay valid afterwards
+    gitlab_git = ("git fetch origin "
+                  + shlex.quote(f"+refs/heads/{target}:{gitstate.head_ref(target)}") + " "
+                  + shlex.quote(f"+refs/merge-requests/{iid}/head:{local_head}"))
+    source_note = (f" The last line makes a new branch <code>mr-{iid}</code> from the MR; a local branch "
+                   f"<code>{esc(d.get('source_branch') or '')}</code> of yours may hold another state. The new "
+                   "branch tracks nothing: these commands push nothing to anyone." )
+    moved_note = (f" This page shows the MR at head <code>{esc(sha)}</code>; if <code>git rev-parse "
+                  f"{esc(local_head)}</code> prints another commit, the MR changed after this snapshot "
+                  f"(<code>git diff {esc(local_base)}...{esc(sha)}</code> is this page's state, if that commit "
+                  "is still in the clone; the target branch may have moved as well)." if sha else "")
+    target_read = mr.git_state is not None and (mr.git_state.get("target") or "unknown") != "unknown"
+    if target_read:
+        local_note = ("mr-export fetched these commits with Git (SSH, or HTTPS as the way out) into "
+                      "<code>refs/mr-export/</code> of the clone it reads, so they work in that clone while GitLab "
+                      "is down; your branches and <code>origin/*</code> stay as they are. Every successful run "
+                      "moves these refs to the newest state, so they hold the state of the last run that read Git." + moved_note + source_note)
+    else:
+        local_note = ("<strong>This snapshot has no Git data for this merge request</strong> (Git was not read, or "
+                      "its head or target branch was missing): these refs may be missing or older. "
+                      f"<code>git rev-parse {esc(local_head)}</code> shows whether the ref exists, not whether it "
+                      "is current." + moved_note + source_note)
     meta = (
         '<dl class="meta">'
         f"<dt>Branches</dt><dd><code>{esc(d.get('source_branch'))}</code> → <code>{esc(target)}</code></dd>"
@@ -519,7 +555,7 @@ def render_mr(snap: Snapshot, mr: MergeRequest) -> str:
                        + "".join(render_note(md, n) for n in notes) + "</div>")
     diff_file = snap.path / "mr" / f"{iid}.diff"
     changes = (diffview.render_panel(diffview.parse(diff_file.read_text(encoding="utf-8")),
-                                     f"git diff {base}...origin/mr/{iid}")
+                                     f"git diff {local_base}...{full_sha or local_head}")
                if diff_file.is_file() else
                '<div class="panel"><h2>Changes</h2><p class="muted">No diff in this snapshot '
                "(Git over SSH was not read). Use the commands above.</p></div>")
@@ -532,9 +568,12 @@ def render_mr(snap: Snapshot, mr: MergeRequest) -> str:
         + (f" · {link(snap, d.get('web_url'), 'open in GitLab')}" if d.get("web_url") else "") + "</p>"
         f"<h1>!{iid} {md.inline(d.get('title') or '')}</h1>{warn}"
         f'<div class="panel">{meta}</div>'
-        f'<div class="panel"><h2>Look at the code without GitLab</h2><pre><code>{esc(git)}</code></pre>'
-        '<p class="small muted">The first line fetches the MR\'s commits over SSH. The three dots in '
-        "<code>git diff</code> show only what the MR changes since it branched off.</p></div>"
+        f'<div class="panel"><h2>Look at the code without GitLab</h2><pre><code>{esc(local_git)}</code></pre>'
+        f'<p class="small muted">{local_note} The three dots in <code>git diff</code> show only what the MR '
+        "changes since it branched off.</p>"
+        '<p class="small">When GitLab answers again, this fetches the newest state of the same refs; then run '
+        f'the commands above:</p><pre><code>{esc(gitlab_git)}</code></pre>'
+        "</div>"
         f"{changes}"
         f'<div class="panel"><h2>Description</h2>{md.block(d.get("description"))}</div>'
         f'<div class="panel"><h2>Threads ({len(threads)})</h2>'
