@@ -136,3 +136,84 @@ def test_broken_lines_and_files_are_tolerated(home, capsys):
 
 def test_no_sessions_message(home, capsys):
     assert "No sessions in the last 2 days." in run(capsys)
+
+
+def air_list(home: Path, sid: str, title: str) -> None:
+    (home / ".air").mkdir(exist_ok=True)
+    (home / ".air" / "session-lists.json").write_text(json.dumps({"version": 1, "hosts": {"h": {"sessions": {
+        "local:1": {"title": title, "_meta": {"x-air-ij": {"agentSessionId": sid}}}}}}}))
+
+
+def test_air_chat_marked_titled_and_forked_with_its_model(home, capsys):
+    transcript(home / ".claude" / "projects" / "-repo", "c1", [
+        {"type": "user", "cwd": "/repo", "entrypoint": "sdk-ts", "timestamp": iso(60),
+         "message": {"content": [{"type": "text", "text": "<ide_opened_file>x</ide_opened_file>"}]}},
+        {"type": "assistant", "timestamp": iso(50), "message": {"model": "claude-sonnet-5-5", "content": []}},
+        {"type": "assistant", "timestamp": iso(40), "message": {"model": "<synthetic>", "content": []}},
+    ])
+    air_list(home, "c1", "MiA: from Air")
+    out = run(capsys)
+    assert "MiA: from Air" in out and "air chat, account" in out
+    assert "cd /repo && claude --resume c1 --fork-session --model claude-sonnet-5-5" in out
+
+
+def test_terminal_session_not_forked(home, capsys):
+    transcript(home / ".claude" / "projects" / "-r", "t1", [
+        {"type": "user", "cwd": "/r", "entrypoint": "cli", "timestamp": iso(5), "message": {"content": "hi"}},
+        {"type": "assistant", "timestamp": iso(4), "message": {"model": "claude-opus-5-5", "content": []}}])
+    out = run(capsys)
+    assert out.rstrip().splitlines()[2].endswith("claude --resume t1")
+
+
+def test_saved_only_when_last_prompt_ran_kios_shutdown(home, capsys):
+    pdir = home / ".claude" / "projects" / "-r"
+    transcript(pdir, "s1", [
+        {"type": "user", "timestamp": iso(9), "message": {"content": "work"}},
+        {"type": "user", "timestamp": iso(8), "message": {"content": [{"type": "text", "text": "ok /kios-shutdown"}]}},
+        {"type": "user", "timestamp": iso(7), "message": {"content": [{"type": "tool_result", "content": "x"}]}},
+        {"type": "user", "isMeta": True, "timestamp": iso(6), "message": {"content": "meta"}},
+    ])
+    transcript(pdir, "s2", [
+        {"type": "user", "timestamp": iso(9), "message": {"content": "<command-name>/kios-shutdown</command-name>"}},
+        {"type": "user", "timestamp": iso(8), "message": {"content": "one more thing"}},
+    ])
+    out = run(capsys)
+    lines = out.splitlines()
+    marked = [lines[i + 2] for i, l in enumerate(lines) if "[kios-shutdown]" in l]
+    assert len(marked) == 1 and marked[0].endswith("--resume s1")
+
+
+def test_pick_continues_chosen_session_in_its_folder(home, capsys, monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    pdir = home / ".claude" / "projects" / "-repo"
+    transcript(pdir, "old", [{"type": "user", "cwd": str(repo), "timestamp": iso(90), "message": {"content": "a"}}])
+    transcript(pdir, "new", [{"type": "user", "cwd": str(repo), "entrypoint": "sdk-ts", "timestamp": iso(10),
+                              "message": {"content": "b"}}])
+    seen = {}
+
+    def fake_run(cmd, input, stdout, text):
+        seen["lines"] = input.splitlines()
+        class R:
+            returncode = 0
+            stdout = seen["lines"][0] + "\n"  # first line = newest
+        return R()
+
+    monkeypatch.setattr(cs.shutil, "which", lambda name: "/usr/bin/fzf")
+    monkeypatch.setattr(cs.subprocess, "run", fake_run)
+    monkeypatch.setattr(cs.os, "execvp", lambda prog, args: seen.update(prog=prog, args=args))
+    monkeypatch.chdir(tmp_path)
+    cs.main(["--pick"])
+    assert "air chat" in seen["lines"][0] and len(seen["lines"]) == 2
+    assert seen["args"] == ["claude", "--resume", "new", "--fork-session"]
+    assert Path.cwd() == repo
+
+
+def test_pick_without_fzf_or_choice(home, capsys, monkeypatch):
+    transcript(home / ".claude" / "projects" / "-r", "x", [{"type": "user", "timestamp": iso(5),
+                                                            "message": {"content": "x"}}])
+    monkeypatch.setattr(cs.shutil, "which", lambda name: None)
+    assert cs.main(["--pick"]) == 1 and "needs fzf" in capsys.readouterr().out
+    monkeypatch.setattr(cs.shutil, "which", lambda name: "/usr/bin/fzf")
+    monkeypatch.setattr(cs.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 130, "stdout": ""})())
+    assert cs.main(["--pick"]) == 1 and "Nothing chosen" in capsys.readouterr().out

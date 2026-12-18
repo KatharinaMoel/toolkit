@@ -91,6 +91,13 @@ projects, artifacts, cloud sessions and scheduled cloud tasks.
 | title | `custom-title`, then `ai-title` record of the transcript; then the desktop app's list `~/.config/Claude*/claude-code-sessions/<account>/<org>/local_*.json` (field `cliSessionId`); then the first prompt |
 | account | `session-owner` record (`accountUuid`), else the desktop list's folder name; shown by its name from `~/.config/claude-accounts/accounts` |
 | time | the last `timestamp` in the transcript — a file's mtime jumps when folders are copied |
+| air chat | `"entrypoint":"sdk-ts"` (JetBrains Air in chat mode, Claude Agent SDK); title from `~/.air/session-lists.json`, field `_meta.x-air-ij.agentSessionId` — Air's own ids (`local:…`) do **not** work with `--resume` |
+| saved | the last prompt ran `/kios-shutdown`, shown as `[kios-shutdown]` |
+
+`claude-sessions --pick` lists the sessions newest first in `fzf`: type to filter,
+arrow keys and Enter continue the chosen one in its start folder. Air chats are
+continued with `--fork-session` (Air still appends to its own file after a chat
+ends, so the CLI writes a new one) and with `--model <the model they ran on>`.
 
 The transcript format is internal to Claude Code. Observed with Claude Code
 2.1.337 and the Linux desktop app on 2026-12-06, not documented; fields that are
