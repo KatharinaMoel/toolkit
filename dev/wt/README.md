@@ -183,6 +183,11 @@ on one server renews the shared CSRF cookie, so a form already open on the other
 fails once with 403; reloading the page fixes it. Default `0`: cookies are left
 alone.
 
+`SETTINGS_SHIM_EXTRA=(...)` appends more lines to a new shim, one array entry
+per line, e.g. a Django mail backend that prints mails in the terminal. A shim
+that already exists stays as it is, also with `wt setup <target> --db`; add the
+lines there by hand.
+
 `wt run` uses the active venv (`python`); without one it falls back to `RUN_PYTHON`
 from the config (relative to the main checkout, e.g. its venv), then to `python` from PATH.
 

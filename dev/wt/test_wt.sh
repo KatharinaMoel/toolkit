@@ -1056,6 +1056,24 @@ printf 'SETTINGS_SHIM_COOKIES=ja\n' >> "$CONF"
 err=$("$WT" path @ 2>&1 >/dev/null); rc=$?
 if [ "$rc" -eq 1 ] && [[ "$err" == *"0 oder 1"* ]]; then ok "cookies: SETTINGS_SHIM_COOKIES=ja -> Abbruch"; else fail "cookies: SETTINGS_SHIM_COOKIES=ja -> Abbruch" "rc=$rc $err"; fi
 sed_i '/^SETTINGS_SHIM_COOKIES=/d' "$CONF"
+# ---------- SETTINGS_SHIM_EXTRA: weitere Zeilen nur fuer neue Shims ----------
+printf '%s\n' 'SETTINGS_SHIM_EXTRA=("MAIL_PROVIDER = \"testing\"" "EMAIL_BACKEND = \"console\"")' >> "$CONF"
+git -C "$PX" worktree add -q -b feat/ex "$PXB/abc-feat-ex"
+err=$(dk setup abc-feat-ex --db 2>&1 >/dev/null); rc=$?
+expect_eq "extra: neuer Shim bekommt die Zeilen am Ende" \
+  "from app.settings_docker import *  # noqa: F401,F403
+DATABASES['default']['NAME'] = 'review_feat_ex'
+MAIL_PROVIDER = \"testing\"
+EMAIL_BACKEND = \"console\"" "$(cat "$PXB/abc-feat-ex/app/settings_review.py")"
+if [ "$rc" -eq 0 ] && [[ "$err" == *"SETTINGS_SHIM_EXTRA"* ]]; then ok "extra: die Zeilen werden angekuendigt"; else fail "extra: die Zeilen werden angekuendigt" "rc=$rc $err"; fi
+if command -v python3 >/dev/null 2>&1; then
+  if python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$PXB/abc-feat-ex/app/settings_review.py"; then ok "extra: Shim ist gueltiges Python"; else fail "extra: Shim ist gueltiges Python" "$(cat "$PXB/abc-feat-ex/app/settings_review.py")"; fi
+fi
+printf "from app.settings_docker import *\nDATABASES['default']['NAME'] = 'review_feat_ex'\n" > "$PXB/abc-feat-ex/app/settings_review.py"
+DB_EXISTING=review_feat_ex dk setup abc-feat-ex --db >/dev/null 2>&1
+if ! grep -q EMAIL_BACKEND "$PXB/abc-feat-ex/app/settings_review.py"; then ok "extra: vorhandener Shim bleibt unveraendert"; else fail "extra: vorhandener Shim bleibt unveraendert" "$(cat "$PXB/abc-feat-ex/app/settings_review.py")"; fi
+DB_EXISTING=review_feat_ex dk drop abc-feat-ex --db --force >/dev/null 2>&1
+sed_i '/^SETTINGS_SHIM_EXTRA=/d' "$CONF"
 err=$("$WT" link 42 2>&1 >/dev/null); rc=$?
 if [ "$rc" -eq 1 ] && [[ "$err" == *"wt setup"* ]]; then ok "link -> Wegweiser auf wt setup"; else fail "link -> Wegweiser auf wt setup" "rc=$rc $err"; fi
 for w in "$SP" "$PXB/$LONG" "$PXB/abc-feat-c"; do git -C "$PX" worktree remove --force "$w"; done

@@ -87,6 +87,7 @@ Timer: `systemctl --user list-timers 'wt-sync-*'`, Protokoll: `journalctl --user
 | `<repo>/.worktree.conf` | Werte fürs ganze Team; wird zuerst gelesen |
 | `~/.config/wt/<repo>.conf` | persönliche Werte; überschreibt die Team-Datei. Listen mit `+=` ergänzen, z. B. `LINK_DIRS+=(".notizen")` |
 | `SETTINGS_SHIM_COOKIES=1` | Shim setzt ein eigenes Session-Cookie (`sessionid_<kopie>`). Browser trennen Cookies nach Host, nicht nach Port – sonst loggen sich Hauptordner und Worktree mit DB-Kopie auf `127.0.0.1` gegenseitig aus. Das CSRF-Cookie bleibt gemeinsam. `wt setup <x> --db` ergänzt einen vorhandenen Shim. Standard `0` |
+| `SETTINGS_SHIM_EXTRA=(...)` | weitere Zeilen am Ende eines **neuen** Shims, je Eintrag eine Zeile (z.B. Mails in die Konsole). Ein vorhandener Shim bleibt, auch bei `wt setup <x> --db`. Standard leer |
 | `WT_PREFIX="abc"` | Repo-Kürzel vor jedem Worktree-Ordner (`abc-mr-721`); `721`, `mr-721` und `abc-mr-721` finden denselben Ordner; `abc` allein ist der Hauptordner; `""` = bewusst ohne |
 
 ## Von Hand – was wt ausführt

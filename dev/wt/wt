@@ -91,7 +91,8 @@ wt - Worktrees mit erklaerten Schritten
   wt setup <ziel> [--db]      bestehenden Worktree nachtraeglich einrichten wie 'wt new':
                               COPY_FILES kopieren, LINK_DIRS verlinken, requirements
                               pruefen, mit --db DB-Kopie + Settings-Shim; ueberschreibt nie
-                              (SETTINGS_SHIM_COOKIES=1: haengt den fehlenden Session-Cookie-Namen an den Shim an)
+                              (SETTINGS_SHIM_COOKIES=1: haengt den fehlenden Session-Cookie-Namen an den Shim an;
+                              SETTINGS_SHIM_EXTRA gilt nur fuer neue Shims)
   wt list                     Worktrees, Review-DB-Kopien und verwaiste Kopien (kein
                               Worktree dazu), dazu Ordner nur mit IDE-Resten (.idea/,
                               .vscode/); zeigt die Loeschbefehle, loescht nie selbst
@@ -153,6 +154,7 @@ DB_COPY_PREFIX="review_"       # DB-Kopien heissen <prefix><nr>
 SETTINGS_SHIM_PATH=""          # relativer Pfad der zu erzeugenden Settings-Datei
 SETTINGS_SHIM_IMPORT=""        # Modul, das die Shim-Datei importiert
 SETTINGS_SHIM_COOKIES=0        # 1 = Shim setzt einen eigenen Django-Session-Cookie-Namen je DB-Kopie; 0 = nicht
+SETTINGS_SHIM_EXTRA=()         # weitere Zeilen, die ein neuer Shim am Ende bekommt (z.B. Mails in die Konsole); ein vorhandener Shim bleibt
 PORT_BASE=8000                 # Serverport = PORT_BASE + (nr mod 1000)
 RUN_HINT=""                    # Startbefehl-Vorschlag; {port} und {db} werden ersetzt
 LINK_DIRS=()                   # gitignorierte Ordner, die per Symlink aus dem Hauptbaum kommen (z.B. media)
@@ -535,6 +537,11 @@ DATABASES['default']['NAME'] = '$2'"
     note "Settings-Shim erzeugen: $SETTINGS_SHIM_PATH (gitignored; fixe Vorlage: DB-Kopie und eigenes Session-Cookie, SETTINGS_SHIM_COOKIES=1)"
   else
     note "Settings-Shim erzeugen: $SETTINGS_SHIM_PATH (gitignored; fixe 2-Zeilen-Vorlage, zeigt nur auf die DB-Kopie)"
+  fi
+  if [ "${#SETTINGS_SHIM_EXTRA[@]}" -gt 0 ]; then
+    local extra
+    for extra in "${SETTINGS_SHIM_EXTRA[@]}"; do lines+=$'\n'"$extra"; done
+    note "Dazu ${#SETTINGS_SHIM_EXTRA[@]} Zeile(n) aus SETTINGS_SHIM_EXTRA am Ende des Shims"
   fi
   printf '  > cat > %s\n' "$target" >&2
   printf '%s\n' "$lines" > "$target"
