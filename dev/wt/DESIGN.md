@@ -166,6 +166,24 @@ project code that reads the session cookie as `sessionid` instead of
 cookie name is taken from the copy name only when that has letters, digits and
 `_` only.
 
+### More lines in a new shim
+
+`SETTINGS_SHIM_EXTRA=(...)` appends project lines to a newly written shim, one
+array entry per line, e.g. a Django mail backend that prints mails in the
+terminal. Reason: a review server sent mails through the real provider with a
+local key that was not valid, so codes and links never arrived, and the same two
+lines had to be typed into every new shim by hand.
+
+Only new shims. An existing shim may hold lines added by hand, and an entry can
+assign the same setting in a different way; deciding whether a line is "already
+there" would mean parsing Python. The cookie line is different: `wt` writes it
+itself and can recognise it. Alternatives: append to existing shims as well,
+skipping lines already present word for word — misses `X = 1` versus `X=1` and
+appends twice; a separate extra file the shim imports — one more file for
+`wt drop` to own. Price: an existing worktree needs the lines by hand. The
+entries are written as given, so a wrong line breaks the shim's import; `wt`
+does not check them.
+
 ### Unsaved work in `wt drop`
 
 `git worktree remove` refuses a worktree with uncommitted changes or untracked
