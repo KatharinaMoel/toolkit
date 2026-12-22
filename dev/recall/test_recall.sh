@@ -449,7 +449,7 @@ expect_has "ctrl-k on a copied text: copy time kept, keep time added" \
 printf 'elsewhere\n' > "$TMP/outside.txt"
 ln -s "$TMP/outside.txt" "$LC/repo/.reviews/linked.txt"
 expect_not "linked file: not listed" "linked.txt" "$(flat)"
-unlink "$LC/repo/.reviews/linked.txt"
+mv "$LC/repo/.reviews/linked.txt" "$TMP/linked.txt"   # mv: the test's PATH has no unlink, and its rm is watched
 
 # cleanup at start: due text to the trash, by real path, never with rm
 printf 'gone\t0\t0\n' > "$TMP/stale-row"; sed "s|^gone|$LC/repo/.reviews/vanished.txt|" "$TMP/stale-row" >> "$STATE/texts.tsv"
