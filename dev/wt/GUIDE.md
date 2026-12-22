@@ -77,6 +77,22 @@ shared. Before you turn it on, search the project for code that reads `sessionid
 by name; that code sees the other server's cookie in such a worktree and should
 read `settings.SESSION_COOKIE_NAME` instead.
 
+**More lines (optional).** `SETTINGS_SHIM_EXTRA` lists lines a *new* shim gets at
+its end, one array entry per line. Typical use: mails in a review should show up
+in the server's terminal instead of going out through a mail provider whose key is
+not set locally:
+
+```bash
+# ~/.config/wt/<repo>.conf
+SETTINGS_SHIM_EXTRA+=(
+  'EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"'
+)
+```
+
+A shim that already exists keeps its lines, also with `wt setup <x> --db`; add the
+lines there by hand. Put the option in your personal config when only you want it,
+in `.worktree.conf` when the whole team does.
+
 ## 3. Prerequisite: the main checkout runs
 
 `wt` only copies and links what already exists. Before configuring it, check
