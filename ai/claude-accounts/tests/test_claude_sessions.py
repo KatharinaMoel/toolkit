@@ -217,3 +217,16 @@ def test_pick_without_fzf_or_choice(home, capsys, monkeypatch):
     monkeypatch.setattr(cs.shutil, "which", lambda name: "/usr/bin/fzf")
     monkeypatch.setattr(cs.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 130, "stdout": ""})())
     assert cs.main(["--pick"]) == 1 and "Nothing chosen" in capsys.readouterr().out
+
+
+def test_unknown_option_is_refused_not_searched(home, capsys):
+    with pytest.raises(SystemExit) as e:
+        cs.main(["--pik"])
+    assert e.value.code == 2
+    assert "Unknown option --pik" in capsys.readouterr().err
+
+
+def test_folder_with_space_is_quoted_in_the_cd_line(home, capsys):
+    transcript(home / ".claude" / "projects" / "-my-repo", "q1", [
+        {"type": "user", "cwd": "/my repo", "timestamp": iso(60), "message": {"content": "x"}}])
+    assert "cd '/my repo' && claude --resume q1" in run(capsys)

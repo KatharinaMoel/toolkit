@@ -29,6 +29,7 @@ as it is) and with the model they ran on.
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -197,6 +198,9 @@ def parse_args(argv: list) -> tuple:
         try:
             days = float(arg)
         except ValueError:
+            if arg.startswith("-"):  # a typo like --pik would otherwise filter for "--pik"
+                print(f"Unknown option {arg} - see claude-sessions --help", file=sys.stderr)
+                sys.exit(2)
             words.append(arg)
     return days, " ".join(words).lower(), pick
 
@@ -213,7 +217,8 @@ def pick_and_resume(rows: list) -> int:
                      f"{title[:60]:<60}  {Path(cwd).name if cwd else '~'}{mark}")
     chosen = subprocess.run(
         ["fzf", "--delimiter", "\t", "--with-nth", "2..", "--no-sort", "--prompt", "session> ",
-         "--header", "type to filter, arrows + Enter to continue, Esc to cancel"],
+         "--header", "type to filter, arrows + Enter to continue, Esc to cancel\n"
+                   "only a session that is not running anywhere else"],
         input="\n".join(lines), stdout=subprocess.PIPE, text=True)
     if chosen.returncode != 0 or not chosen.stdout.strip():
         print("Nothing chosen.")
@@ -225,7 +230,7 @@ def pick_and_resume(rows: list) -> int:
         print(f"Start folder {folder} no longer exists - claude --resume only finds the session there.")
         return 1
     args = resume_args(sid, app, model)
-    print(f"cd {folder} && {' '.join(args)}")
+    print(f"cd {shlex.quote(str(folder))} && {shlex.join(args)}")
     os.chdir(folder)
     os.execvp(args[0], args)
     return 0  # not reached: execvp replaces this process
@@ -272,7 +277,7 @@ def main(argv: list) -> int:
         mark = "  [kios-shutdown]" if saved else ""
         print(f"{time.strftime('%d.%m. %H:%M', time.localtime(when))}  {title[:60]}{mark}")
         print(f"         {app}, account: {account_name}{note}")
-        print(f"         cd {cwd or '~'} && {' '.join(resume_args(sid, app, model))}")
+        print(f"         cd {shlex.quote(cwd) if cwd else '~'} && {shlex.join(resume_args(sid, app, model))}")
     print(f"\n{len(rows)} sessions. Other account: claude-as <profile> --resume <id>"
           " - only if the session is not running anywhere.")
     return 0
