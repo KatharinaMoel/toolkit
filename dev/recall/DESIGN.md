@@ -78,6 +78,8 @@ to the trash at the next start; found in review.)
 - due files go to the desktop trash with `gio trash <real path>`; the trash keeps
   the original location, so the file manager can restore them
 - the real file is trashed, never a symlink in a worktree
+- a file in `.reviews` that is itself a symlink is not listed at all: its target
+  may lie anywhere, and the trash would take the target
 - each action is one line in `trash.log` next to the state file; `f1` shows the
   last lines, the footer and a desktop notification name the count
 - without `gio` (or when `gio trash` fails) nothing is deleted and the footer says

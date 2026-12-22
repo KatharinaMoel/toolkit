@@ -36,19 +36,27 @@ def mark_published(cfg: Config, log: Callable[[str], None]) -> int:
     if fp != inventory.get("fingerprint"):
         log("skill-map: the set changed since the build; run build again before marking it published")
         return 1
+    # The new copy is complete before anything old moves: a full disk or a crash
+    # while copying leaves the last publish in place.
+    tmp = folder / "published.new"
+    if tmp.exists():
+        log(f"removing {tilde(tmp)}  (left over from an interrupted run)")
+        shutil.rmtree(tmp)
+    log(f"copying {tilde(build)} -> {tilde(tmp)}  (this build is what is online now)")
+    shutil.copytree(build, tmp)
+    texts = {k: e["text_sha256"] for k, e in inventory["entries"].items() if e.get("text") == "shown"}
+    record = {"fingerprint": fp, "set": rows, "texts": texts,
+              "published": datetime.now().astimezone().isoformat(timespec="seconds")}
+    log(f"writing {tilde(tmp / 'fingerprint.json')}  (what the session start check compares against)")
+    (tmp / "fingerprint.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if prev.exists():
         log(f"removing {tilde(prev)}  (the publish before the last one)")
         shutil.rmtree(prev)
     if pub.exists():
         log(f"moving {tilde(pub)} -> {tilde(prev)}  (keep the last publish to go back to)")
         pub.rename(prev)
-    log(f"copying {tilde(build)} -> {tilde(pub)}  (this build is what is online now)")
-    shutil.copytree(build, pub)
-    texts = {k: e["text_sha256"] for k, e in inventory["entries"].items() if e.get("text") == "shown"}
-    record = {"fingerprint": fp, "set": rows, "texts": texts,
-              "published": datetime.now().astimezone().isoformat(timespec="seconds")}
-    log(f"writing {tilde(pub / 'fingerprint.json')}  (what the session start check compares against)")
-    (pub / "fingerprint.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    log(f"moving {tilde(tmp)} -> {tilde(pub)}")
+    tmp.rename(pub)
     return 0
 
 

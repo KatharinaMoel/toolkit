@@ -91,7 +91,8 @@ wt - Worktrees mit erklaerten Schritten
   wt setup <ziel> [--db]      bestehenden Worktree nachtraeglich einrichten wie 'wt new':
                               COPY_FILES kopieren, LINK_DIRS verlinken, requirements
                               pruefen, mit --db DB-Kopie + Settings-Shim; ueberschreibt nie
-                              (SETTINGS_SHIM_COOKIES=1: haengt den fehlenden Session-Cookie-Namen an den Shim an)
+                              (SETTINGS_SHIM_COOKIES=1: haengt den fehlenden Session-Cookie-Namen an den Shim an;
+                              SETTINGS_SHIM_EXTRA gilt nur fuer neue Shims)
   wt list                     Worktrees, Review-DB-Kopien und verwaiste Kopien (kein
                               Worktree dazu), dazu Ordner nur mit IDE-Resten (.idea/,
                               .vscode/); zeigt die Loeschbefehle, loescht nie selbst
@@ -153,6 +154,7 @@ DB_COPY_PREFIX="review_"       # DB-Kopien heissen <prefix><nr>
 SETTINGS_SHIM_PATH=""          # relativer Pfad der zu erzeugenden Settings-Datei
 SETTINGS_SHIM_IMPORT=""        # Modul, das die Shim-Datei importiert
 SETTINGS_SHIM_COOKIES=0        # 1 = Shim setzt einen eigenen Django-Session-Cookie-Namen je DB-Kopie; 0 = nicht
+SETTINGS_SHIM_EXTRA=()         # weitere Zeilen, die ein neuer Shim am Ende bekommt (z.B. Mails in die Konsole); ein vorhandener Shim bleibt
 PORT_BASE=8000                 # Serverport = PORT_BASE + (nr mod 1000)
 RUN_HINT=""                    # Startbefehl-Vorschlag; {port} und {db} werden ersetzt
 LINK_DIRS=()                   # gitignorierte Ordner, die per Symlink aus dem Hauptbaum kommen (z.B. media)
@@ -535,6 +537,11 @@ DATABASES['default']['NAME'] = '$2'"
     note "Settings-Shim erzeugen: $SETTINGS_SHIM_PATH (gitignored; fixe Vorlage: DB-Kopie und eigenes Session-Cookie, SETTINGS_SHIM_COOKIES=1)"
   else
     note "Settings-Shim erzeugen: $SETTINGS_SHIM_PATH (gitignored; fixe 2-Zeilen-Vorlage, zeigt nur auf die DB-Kopie)"
+  fi
+  if [ "${#SETTINGS_SHIM_EXTRA[@]}" -gt 0 ]; then
+    local extra
+    for extra in "${SETTINGS_SHIM_EXTRA[@]}"; do lines+=$'\n'"$extra"; done
+    note "Dazu ${#SETTINGS_SHIM_EXTRA[@]} Zeile(n) aus SETTINGS_SHIM_EXTRA am Ende des Shims"
   fi
   printf '  > cat > %s\n' "$target" >&2
   printf '%s\n' "$lines" > "$target"
@@ -1367,13 +1374,15 @@ Environment=NO_COLOR=1 GIT_TERMINAL_PROMPT=0
 Environment=\"GIT_SSH_COMMAND=ssh -o BatchMode=yes\"
 ExecStart=\"$self\" sync --notify
 "
+  # Kein Persistent=true: Die Doku nennt eine Wirkung nur fuer OnCalendar. systemd liest den
+  # Zeitstempel aber trotzdem, und der Timer bleibt dann nach einem Neustart ohne naechsten Termin
+  # stehen, wenn der Login spaeter als OnBootSec kommt.
   local timer="[Unit]
 Description=wt sync fuer $REPO_NAME alle $every
 
 [Timer]
 OnBootSec=2min
 OnUnitActiveSec=$every
-Persistent=true
 
 [Install]
 WantedBy=timers.target
@@ -1383,10 +1392,11 @@ WantedBy=timers.target
   run "mkdir -p $(q "$dir")" "Ordner fuer eigene systemd-User-Units anlegen (falls noch nicht da)"
   show "printf ... > $(q "$dir/$unit.service")" "Service schreiben: fuehrt einmal 'wt sync --notify' im Hauptordner aus"
   printf '%s' "$service" > "$dir/$unit.service"
-  show "printf ... > $(q "$dir/$unit.timer")" "Timer schreiben: 2min nach dem Start, dann alle $every; verpasste Laeufe holt er nach"
+  show "printf ... > $(q "$dir/$unit.timer")" "Timer schreiben: 2min nach dem Start, dann alle $every; nach einem Neustart laeuft er wieder an"
   printf '%s' "$timer" > "$dir/$unit.timer"
   run "systemctl --user daemon-reload" "systemd die neuen Dateien einlesen lassen"
   run "systemctl --user enable --now $(q "$unit.timer")" "Timer einschalten (auch nach jedem Neustart) und sofort starten"
+  run "systemctl --user start --no-block $(q "$unit.service")" "einmal gleich laufen lassen; das bringt auch einen haengenden aelteren Timer wieder in Gang"
   note "Fertig. Pruefen: systemctl --user list-timers $unit.timer  |  Protokoll: journalctl --user -u $unit.service -n 20"
 }
 

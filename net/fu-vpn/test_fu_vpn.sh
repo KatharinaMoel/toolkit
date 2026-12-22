@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
   [ "$1" = --pid-file ] && { shift; echo 4242 > "$1"; }
   shift
 done
-touch "$STATE/link"'
+[ -e "$STATE/no-link" ] || touch "$STATE/link"'
 stub sudo 'printf "%s\n" "$*" >> "$STATE/sudo.log"; exec "$@"'
 stub setsid 'exec "$@"'
 stub kill 'printf "%s\n" "$*" >> "$STATE/kill.log"; rm -f "$STATE/link"'
@@ -61,6 +61,12 @@ esac'
 stub curl 'printf "%s\n" "$*" >> "$STATE/curl.log"; printf "%s" "${CURL_CODE:-200}"'
 stub notify-send 'printf "%s\n" "$*" >> "$STATE/notify.log"'
 stub gnome-extensions 'printf "%s\n" "$*" >> "$STATE/gnome-extensions.log"'
+stub sleep 'exit 0'
+# fake /proc: under pid 4242 (the one the openconnect stub writes) runs openconnect
+export FU_VPN_PROC="$TMP/proc"
+mkdir -p "$FU_VPN_PROC/4242" "$FU_VPN_PROC/999"
+echo openconnect > "$FU_VPN_PROC/4242/comm"
+echo firefox > "$FU_VPN_PROC/999/comm"
 export PATH="$STUBS:$PATH"
 
 PASS=0 FAIL=0
@@ -85,6 +91,13 @@ check "up: tunnel detached with setsid under sudo" 'grep -q "^setsid openconnect
 check "up: server cert pinned" 'grep -q -- "--servercert pin-sha256:abc" "$STATE/openconnect.args"'
 check "up: every step shown before it runs" '[ "$(grep -c "^> " <<<"$OUT")" = 3 ]'
 check "up: notification" 'grep -q "FU-VPN an" "$STATE/notify.log"'
+
+# ---------- up, tunnel does not come up ----------
+: > "$STATE/kill.log"; touch "$STATE/no-link"; mv "$STATE/link" "$STATE/link.bak"
+OUT=$("$FU_VPN" up 2>&1); RC=$?
+check "up without link: exit 1 with log hint" '[ $RC = 1 ] && [[ $OUT == *"kam nicht hoch"* ]]'
+check "up without link: own openconnect stopped" 'grep -qx 4242 "$STATE/kill.log"'
+rm -f "$STATE/no-link"; mv "$STATE/link.bak" "$STATE/link"; echo 4242 > "$STATE/pid"; : > "$STATE/kill.log"
 
 # ---------- up again ----------
 : > "$STATE/openconnect.args"
@@ -113,6 +126,10 @@ check "status after down: off" '[[ $OUT == *"Tunnel fu-vpn: aus"* ]]'
 reset; conf
 OUT=$("$FU_VPN" down 2>&1); RC=$?
 check "down without pid file: exit 1" '[ $RC = 1 ] && [[ $OUT == *"fehlt"* ]]'
+echo 999 > "$STATE/pid"; : > "$STATE/kill.log"
+OUT=$("$FU_VPN" down 2>&1); RC=$?
+check "down with a stale pid file: exit 1, nothing killed" '[ $RC = 1 ] && [[ $OUT == *"nichts beendet"* ]] && [ ! -s "$STATE/kill.log" ]'
+rm -f "$STATE/pid"
 
 # ---------- toggle ----------
 reset; conf

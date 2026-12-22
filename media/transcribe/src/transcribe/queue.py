@@ -25,6 +25,9 @@ from pathlib import Path
 from . import markdown
 
 MAX_ATTEMPTS = 3
+# This many failed first tries in a row stop a run: then the cause is usually shared (network,
+# disk, model), and going on would use up the attempts of every remaining episode.
+MAX_FAILS_IN_A_ROW = 3
 STATUSES = ("pending", "running", "done", "failed")
 
 
@@ -185,7 +188,13 @@ def run(state_path, work, max_items=None, ui=None, on_plan=None):
             on_plan(state, stale, reopened, todo)
         if max_items is not None:
             todo = todo[:max_items]
+        fails_in_a_row = 0
         for k in todo:
+            if fails_in_a_row >= MAX_FAILS_IN_A_ROW:
+                if ui:
+                    ui.warn(f"{fails_in_a_row} Episoden hintereinander fehlgeschlagen - Lauf angehalten "
+                            "(Netz, Platte?); die übrigen bleiben eingeplant")
+                break
             state.mark_running(k)
             state.save()
             entry = dict(state.get(k))
@@ -206,7 +215,10 @@ def run(state_path, work, max_items=None, ui=None, on_plan=None):
                                "wall_seconds": time.monotonic() - started, "error": detail})
                 if ui:
                     ui.warn(f"Episode {entry.get('index')} fehlgeschlagen: {detail}")
+                if entry.get("attempts") == 1:   # only first tries count: a retry of one broken
+                    fails_in_a_row += 1          # episode says nothing about the network
                 continue
+            fails_in_a_row = 0
             state.mark_done(k, result)
             state.save()
             report.append({"index": entry.get("index"), "title": entry.get("title"), "status": "done",

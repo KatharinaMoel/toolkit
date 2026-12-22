@@ -248,7 +248,9 @@ unparseable, larger than `MAX_TEXT_MB` — the tool prints
 in the same attempt.
 
 A failed episode does not stop the run; the error text is stored and shown by
-`queue status`. Exit code is 1 if any episode failed in this run. After 3
+`queue status`. Only 3 failed first tries in a row stop it, because then the cause
+is usually shared (network, disk); the remaining entries stay `pending`.
+Retries of an episode that failed before do not count. Exit code is 1 if any episode failed in this run. After 3
 attempts an entry stays `failed`; `transcribe queue retry --failed` (or
 `queue retry <index|guid>`, optionally with `--asr`) puts it back to `pending`
 with a fresh attempt count.

@@ -147,7 +147,8 @@ claude -p "<question>" --session-id <uuid> --model sonnet --safe-mode \
   --tools Read,Grep,Glob --permission-mode dontAsk --add-dir <VAULT> ...
 ```
 
-- runs in `VAULT`, can only read and search files, never asks for permissions
+- runs in `VAULT`, can only read and search files, never asks for permissions;
+  without `VAULT` (or when the folder is missing) it is not started at all
 - `--safe-mode` skips your hooks, plugins and CLAUDE.md
 - `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed for the call, so it
   uses your Claude Code login instead of switching to API billing

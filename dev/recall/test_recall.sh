@@ -445,6 +445,12 @@ RECALL_RUN="$RUN" "$RECALL" --key keep "$(line_of "$TMP/flat" "copied-4d.txt")" 
 expect_has "ctrl-k on a copied text: copy time kept, keep time added" \
   "$LC/repo/.reviews/copied-4d.txt	$((RECALL_NOW - 4 * D - H))	$RECALL_NOW	$((RECALL_NOW - 30 * D))" "$(cat "$STATE/texts.tsv")"
 
+# a file that is itself a symlink is left out, so it is never parked or trashed
+printf 'elsewhere\n' > "$TMP/outside.txt"
+ln -s "$TMP/outside.txt" "$LC/repo/.reviews/linked.txt"
+expect_not "linked file: not listed" "linked.txt" "$(flat)"
+mv "$LC/repo/.reviews/linked.txt" "$TMP/linked.txt"   # mv: the test's PATH has no unlink, and its rm is watched
+
 # cleanup at start: due text to the trash, by real path, never with rm
 printf 'gone\t0\t0\n' > "$TMP/stale-row"; sed "s|^gone|$LC/repo/.reviews/vanished.txt|" "$TMP/stale-row" >> "$STATE/texts.tsv"
 reset ESC
@@ -579,8 +585,12 @@ expect_not "empty sources: no start position" "load:pos(2)" "$(cat "$FZF_ARGS.1"
 reset "ALT frage" ESC
 out=$(printf '\n' | "$RECALL" 2>&1)
 expect_has "missing vault: assistant warns" "VAULT not found" "$out"
-expect_has "missing vault: assistant runs in HOME" "PWD=$HOME" "$(cat "$CLAUDE_LOG")"
-expect_not "missing vault: no --add-dir" "--add-dir" "$(cat "$CLAUDE_LOG")"
+expect_eq  "missing vault: claude is not started" "" "$(cat "$CLAUDE_LOG" 2>/dev/null)"
+printf 'VAULT=""\n' >> "$HOME/.config/recall/recall.conf"
+reset "ALT frage" ESC
+out=$(printf '\n' | "$RECALL" 2>&1)
+expect_has "no vault set: assistant names the setting" "set VAULT in the config first" "$out"
+expect_eq  "no vault set: claude is not started" "" "$(cat "$CLAUDE_LOG" 2>/dev/null)"
 mv "$TMP/conf.bak" "$HOME/.config/recall/recall.conf"
 
 # ---------- actions ----------
