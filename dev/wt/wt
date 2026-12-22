@@ -1374,13 +1374,15 @@ Environment=NO_COLOR=1 GIT_TERMINAL_PROMPT=0
 Environment=\"GIT_SSH_COMMAND=ssh -o BatchMode=yes\"
 ExecStart=\"$self\" sync --notify
 "
+  # Kein Persistent=true: Die Doku nennt eine Wirkung nur fuer OnCalendar. systemd liest den
+  # Zeitstempel aber trotzdem, und der Timer bleibt dann nach einem Neustart ohne naechsten Termin
+  # stehen, wenn der Login spaeter als OnBootSec kommt.
   local timer="[Unit]
 Description=wt sync fuer $REPO_NAME alle $every
 
 [Timer]
 OnBootSec=2min
 OnUnitActiveSec=$every
-Persistent=true
 
 [Install]
 WantedBy=timers.target
@@ -1390,10 +1392,11 @@ WantedBy=timers.target
   run "mkdir -p $(q "$dir")" "Ordner fuer eigene systemd-User-Units anlegen (falls noch nicht da)"
   show "printf ... > $(q "$dir/$unit.service")" "Service schreiben: fuehrt einmal 'wt sync --notify' im Hauptordner aus"
   printf '%s' "$service" > "$dir/$unit.service"
-  show "printf ... > $(q "$dir/$unit.timer")" "Timer schreiben: 2min nach dem Start, dann alle $every; verpasste Laeufe holt er nach"
+  show "printf ... > $(q "$dir/$unit.timer")" "Timer schreiben: 2min nach dem Start, dann alle $every; nach einem Neustart laeuft er wieder an"
   printf '%s' "$timer" > "$dir/$unit.timer"
   run "systemctl --user daemon-reload" "systemd die neuen Dateien einlesen lassen"
   run "systemctl --user enable --now $(q "$unit.timer")" "Timer einschalten (auch nach jedem Neustart) und sofort starten"
+  run "systemctl --user start --no-block $(q "$unit.service")" "einmal gleich laufen lassen; das bringt auch einen haengenden aelteren Timer wieder in Gang"
   note "Fertig. Pruefen: systemctl --user list-timers $unit.timer  |  Protokoll: journalctl --user -u $unit.service -n 20"
 }
 

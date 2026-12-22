@@ -1567,6 +1567,13 @@ git -C "$SREPO" checkout -q -- a.txt
 err=$("$WT" sync --install-timer --every 'x; rm' 2>&1 >/dev/null); rc=$?
 if [ "$rc" -ne 0 ] && [ ! -d "$HOME/.config/systemd" ]; then ok "sync --install-timer: unsinnige Dauer -> Abbruch, nichts geschrieben"; else fail "sync --install-timer: unsinnige Dauer -> Abbruch" "rc=$rc $err"; fi
 
+# Persistent=true neben OnBootSec liess den Timer nach einem Neustart stehen (kein naechster Termin).
+out=$("$WT" sync --install-timer --every 1h 2>&1); rc=$?
+timer=$(cat "$HOME"/.config/systemd/user/wt-sync-*.timer 2>/dev/null)
+if [ "$rc" -eq 0 ] && grep -qx 'OnBootSec=2min' <<<"$timer" && grep -qx 'OnUnitActiveSec=1h' <<<"$timer" && ! grep -q '^Persistent=' <<<"$timer"; then ok "sync --install-timer: Timer ohne Persistent (laeuft nach Neustart weiter)"; else fail "sync --install-timer: Timer ohne Persistent" "rc=$rc $timer"; fi
+if grep -qE 'start --no-block .*wt-sync-.*\.service' <<<"$out"; then ok "sync --install-timer: stoesst einen Lauf an (haengender alter Timer laeuft wieder)"; else fail "sync --install-timer: stoesst keinen Lauf an" "$out"; fi
+"$WT" sync --uninstall-timer >/dev/null 2>&1
+
 # ---------- wt sync: Fetch scheitert -> Ursache einordnen, nur bei https-only/ssh-key ueber HTTPS ----------
 # Kein Netz: ssh, glab und curl sind Stubs, die Ausgaben der echten Programme nachspielen.
 # Ein git-Spion vor dem echten git faengt den HTTPS-Aufruf ab (erkennbar an insteadOf) und
