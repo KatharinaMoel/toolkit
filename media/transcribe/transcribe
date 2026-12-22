@@ -12,4 +12,4 @@ if [ ! -x "$VENV/bin/python" ]; then
   exit 1
 fi
 
-PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m transcribe "$@"
+PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -P -m transcribe "$@"

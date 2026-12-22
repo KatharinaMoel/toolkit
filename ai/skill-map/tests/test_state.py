@@ -40,6 +40,24 @@ def test_mark_published_copies_rotates_and_remembers(world, home, capsys):
     assert (state(home) / "published.prev/fingerprint.json").is_file()
 
 
+def test_mark_published_keeps_the_last_publish_when_the_copy_fails(world, home, capsys, monkeypatch):
+    publish(capsys)
+    before = (state(home) / "published/fingerprint.json").read_text()
+
+    def disk_full(src, dst, *args, **kwargs):
+        (dst / "half").mkdir(parents=True)                     # a partial copy is left behind
+        raise OSError(28, "No space left on device")
+    assert main(["build"]) == 0
+    with monkeypatch.context() as m:                           # undo only this patch, never HOME
+        m.setattr("skill_map.state.shutil.copytree", disk_full)
+        with pytest.raises(OSError):
+            main(["mark-published"])
+    assert (state(home) / "published/fingerprint.json").read_text() == before
+    publish(capsys)                                            # the next run cleans up and works
+    assert not (state(home) / "published.new").exists()
+    assert (state(home) / "published.prev/fingerprint.json").read_text() == before
+
+
 def test_mark_published_refuses_a_stale_build(world, home, capsys):
     assert main(["build"]) == 0
     (home / ".claude/commands/later.md").write_text("added after the build\n")

@@ -267,6 +267,7 @@ collect_texts() {
   for dir in ${real_dirs[@]+"${real_dirs[@]}"} ${linked_dirs[@]+"${linked_dirs[@]}"}; do
     for f in "$dir"/*; do
       [ -f "$f" ] || continue
+      [ ! -L "$f" ] || continue   # a linked file may point anywhere; the trash would take its target
       case "${f##*/}" in *$'\t'*|*$'\n'*) continue ;; esac   # would break the list lines
       case "${f##*/}" in [Rr][Ee][Aa][Dd][Mm][Ee]*) continue ;; esac
       files+=("$f")
@@ -845,17 +846,21 @@ ask() {
       note "'$key' is missing - the assistant needs it (see README)"; pause; return 0
     fi
   done
-  local vault=$VAULT
-  if [ -n "$vault" ] && [ ! -d "$vault" ]; then
-    note "VAULT not found: $vault - asking without it"; vault=""
+  # Without a vault there is no folder to stay in; asking in $HOME would let the
+  # assistant read every file there, keys and tokens included.
+  if [ -z "$VAULT" ]; then
+    note "set VAULT in the config first - the assistant only reads inside it"; pause; return 0
   fi
-  dir=${vault:-$HOME}
+  if [ ! -d "$VAULT" ]; then
+    note "VAULT not found: $VAULT - the assistant only reads inside it"; pause; return 0
+  fi
+  dir=$VAULT
   id=$(cat /proc/sys/kernel/random/uuid)
   local -a args=(-p "$question" --session-id "$id" --safe-mode
                  --tools "Read,Grep,Glob" --permission-mode dontAsk
                  --append-system-prompt "$ASSIST_PROMPT"
-                 --output-format stream-json --verbose --include-partial-messages)
-  [ -z "$vault" ] || args+=(--add-dir "$vault")
+                 --output-format stream-json --verbose --include-partial-messages
+                 --add-dir "$VAULT")
   [ -z "$ASSIST_MODEL" ] || args+=(--model "$ASSIST_MODEL")
 
   printf '\n? %s\n' "$question" >&2

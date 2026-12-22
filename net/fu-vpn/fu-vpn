@@ -79,6 +79,16 @@ read_auth() {
     fi
 }
 
+# PID aus der PID-Datei, nur wenn darunter noch openconnect laeuft. Eine alte
+# Datei kann auf eine laengst neu vergebene PID zeigen; die bleibt unberuehrt.
+tunnel_pid() {
+    local pid
+    pid=$(cat "$PIDFILE" 2>/dev/null) || return 1
+    [[ $pid =~ ^[0-9]+$ ]] || return 1
+    [ "$(cat "${FU_VPN_PROC:-/proc}/$pid/comm" 2>/dev/null)" = openconnect ] || return 1
+    printf '%s\n' "$pid"
+}
+
 up() {
     if link_up; then
         echo "Tunnel $IFACE laeuft schon."
@@ -108,6 +118,12 @@ up() {
         sleep 0.5
     done
     if ! link_up; then
+        local pid
+        if pid=$(tunnel_pid); then
+            step "openconnect beenden, sonst versucht es als root im Hintergrund weiter" \
+                sudo kill "$pid"
+            sudo kill "$pid" || true
+        fi
         echo "Tunnel $IFACE kam nicht hoch. Log: journalctl -b -t openconnect" >&2
         return 1
     fi
@@ -124,7 +140,11 @@ down() {
         return 1
     fi
     local pid
-    pid=$(cat "$PIDFILE")
+    if ! pid=$(tunnel_pid); then
+        echo "Unter der PID in $PIDFILE laeuft kein openconnect (alte Datei?) - nichts beendet." >&2
+        echo "Alte Datei entfernen: sudo rm $PIDFILE" >&2
+        return 1
+    fi
     step "openconnect beenden, das baut den Tunnel ab" sudo kill "$pid"
     sudo kill "$pid"
     for _ in $(seq 20); do
