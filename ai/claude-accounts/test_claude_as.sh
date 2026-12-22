@@ -60,6 +60,15 @@ err=$("$CA" work 2>&1 >/dev/null)
 check "second run prints nothing" '[ -z "$err" ]'
 check "second run keeps the profile's .claude.json" 'grep -q mine "$P/.claude.json"'
 
+# ---------- a failed copy leaves nothing behind ----------
+printf '#!/bin/sh\nexit 3\n' > "$HOME/bin/jq"; chmod +x "$HOME/bin/jq"
+err=$("$CA" broken 2>&1 >/dev/null); rc=$?
+check "failed copy: exit 1 with a hint" '[ $rc -eq 1 ] && grep -q "next start tries again" <<<"$err"'
+check "failed copy: no .claude.json, no temp file" '! ls -A "$HOME/.claude-broken" | grep -q "^\.claude\.json"'
+rm -f "$HOME/bin/jq"
+"$CA" broken >/dev/null 2>&1
+check "after a failed copy the next start copies" 'grep -q mcpServers "$HOME/.claude-broken/.claude.json"'
+
 # ---------- a real folder is left alone ----------
 mkdir -p "$HOME/.claude/plans"
 mkdir -p "$HOME/.claude-other/plans"

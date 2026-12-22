@@ -428,7 +428,10 @@ def main(argv=None):
         cfg = load_config(args)
         return command(args, cfg)
     except KeyboardInterrupt:
-        ui.error("abgebrochen (Strg-C) - 'transcribe queue run' setzt später an derselben Stelle fort")
+        if args.cmd == "queue" and args.qcmd == "run":
+            ui.error("abgebrochen (Strg-C) - 'transcribe queue run' setzt später an derselben Stelle fort")
+        else:
+            ui.error("abgebrochen (Strg-C) - derselbe Befehl fängt noch einmal von vorn an")
         return 130
     except EXPECTED as exc:
         ui.error(str(exc))

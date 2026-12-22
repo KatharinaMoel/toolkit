@@ -13,6 +13,20 @@ def test_help_exits_0(capsys):
     assert "mr-export fetch" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("cmd", ["fetch", "schedule", "open", "render", "check"])
+def test_subcommand_help_exits_0(cmd, capsys):
+    assert main([cmd, "--help"]) == 0
+    assert "mr-export fetch" in capsys.readouterr().out
+
+
+def test_disk_error_is_a_message_not_a_traceback(monkeypatch, capsys):
+    def full(args, console):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(cli, "cmd_render", full)
+    assert main(["render"]) == 1
+    assert "No space left on device" in capsys.readouterr().err
+
+
 def test_no_subcommand_exits_2(home, capsys):
     assert main([]) == 2
 

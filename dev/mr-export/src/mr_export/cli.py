@@ -280,6 +280,11 @@ def cmd_open(args, console: Console) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
+    argv = sys.argv[1:] if argv is None else argv
+    if any(a in ("-h", "--help") for a in argv):   # also after a subcommand, before its required options
+        print(USAGE)
+        print(f"Config file: {default_path()}")
+        return 0
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:   # argparse already printed the reason to stderr
@@ -296,6 +301,6 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         print(f"Error in config: {e}", file=sys.stderr)
         return 2
-    except (CommandError, FileNotFoundError, FetchLocked, Stopped) as e:
+    except (CommandError, OSError, FetchLocked, Stopped) as e:   # OSError: disk full, no permission, file gone
         print(f"\nError: {e}", file=sys.stderr)
         return 1

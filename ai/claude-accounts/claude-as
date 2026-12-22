@@ -88,8 +88,17 @@ done
 if [ ! -e "$TARGET/.claude.json" ] && [ -e "$HOME/.claude.json" ]; then
   command -v jq >/dev/null || { say "jq is needed once to copy ~/.claude.json"; exit 1; }
   say "copy MCP servers and project settings from ~/.claude.json, without the account entry"
-  printf '    > (umask 077; jq %q %q > %q)\n' 'del(.oauthAccount)' "$HOME/.claude.json" "$TARGET/.claude.json" >&2
-  (umask 077; set -o noclobber; jq 'del(.oauthAccount)' "$HOME/.claude.json" > "$TARGET/.claude.json")
+  # Into a temporary file first: a failed jq must not leave an empty .claude.json,
+  # which the check above would take as done on every later start.
+  tmp=$(mktemp "$TARGET/.claude.json.XXXXXX")   # mode 600
+  printf '    > jq %q %q > %q && mv %q %q\n' 'del(.oauthAccount)' "$HOME/.claude.json" "$tmp" \
+    "$tmp" "$TARGET/.claude.json" >&2
+  if ! jq 'del(.oauthAccount)' "$HOME/.claude.json" > "$tmp"; then
+    rm -f -- "$tmp"
+    say "could not copy ~/.claude.json - nothing written, the next start tries again"
+    exit 1
+  fi
+  mv -- "$tmp" "$TARGET/.claude.json"
   say "now log in: /login inside claude, link in a private browser window"
 fi
 

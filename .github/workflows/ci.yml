@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# The jobs only read the code; a token with write rights would be wasted on them.
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest

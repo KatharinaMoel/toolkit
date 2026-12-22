@@ -92,6 +92,46 @@ def test_failed_is_retried_until_max_attempts(tmp_path):
     assert len(calls) == q.MAX_ATTEMPTS
 
 
+def test_run_stops_after_failures_in_a_row(tmp_path):
+    path = tmp_path / "q.json"
+    state = q.Queue(path)
+    for i in range(1, 6):
+        state.add(entry(i))
+    state.save()
+    calls = []
+    every = {f"g{i}" for i in range(1, 6)}
+    report = q.run(path, fake_worker(tmp_path, calls, fail=every))
+    assert len(calls) == q.MAX_FAILS_IN_A_ROW
+    s = q.Queue(path)
+    assert [s.get(q.key(FEED, f"g{i}"))["status"] for i in range(1, 6)] == \
+        ["failed"] * q.MAX_FAILS_IN_A_ROW + ["pending"] * (5 - q.MAX_FAILS_IN_A_ROW)
+    assert len(report) == q.MAX_FAILS_IN_A_ROW
+
+
+def test_a_success_resets_the_failures_in_a_row(tmp_path):
+    path = tmp_path / "q.json"
+    state = q.Queue(path)
+    for i in range(1, 6):
+        state.add(entry(i))
+    state.save()
+    calls = []
+    q.run(path, fake_worker(tmp_path, calls, fail={"g1", "g2", "g4", "g5"}))
+    assert calls == ["g1", "g2", "g3", "g4", "g5"]
+
+
+def test_retries_of_broken_episodes_do_not_stop_the_run(tmp_path):
+    path = tmp_path / "q.json"
+    state = q.Queue(path)
+    for i in range(1, 6):
+        state.add(entry(i))
+    state.save()
+    broken = {"g1", "g2", "g3"}
+    q.run(path, fake_worker(tmp_path, [], fail=broken))          # stops after the three first tries
+    calls = []
+    q.run(path, fake_worker(tmp_path, calls, fail=broken))       # their retries do not count
+    assert calls == ["g1", "g2", "g3", "g4", "g5"]
+
+
 def test_crash_recovery_running_becomes_pending(tmp_path):
     path = tmp_path / "q.json"
     state = q.Queue(path)
