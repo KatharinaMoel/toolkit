@@ -178,31 +178,52 @@ unset WT_PREFIX   # Repo-Kuerzel vor jedem Worktree-Ordner (abc -> abc-mr-721); 
 # Freigaben fuer getrackte Repo-Konfigs: je Zeile "<git-Blob-Hash> <Hauptordner>". Der Hash
 # haengt am Inhalt - jede Aenderung der Datei braucht eine neue Freigabe.
 TRUST_FILE="$HOME/.config/wt/trusted"
-conf_trusted() { # conf_trusted <datei> -> 0, wenn genau dieser Inhalt fuer dieses Repo freigegeben ist
-  [ -f "$TRUST_FILE" ] && grep -qxF -- "$(git hash-object -- "$1") $REPO_ROOT" "$TRUST_FILE"
+conf_is_tracked() { # 0 = .worktree.conf ist getrackt, 1 = nicht; jeder andere git-Fehler bricht ab
+  # icase: auf Dateisystemen ohne Gross-/Kleinschreibung (macOS) liest [ -f .worktree.conf ]
+  # auch eine getrackte ".Worktree.conf".
+  local rc=0
+  git -C "$REPO_ROOT" ls-files --error-unmatch -- ':(top,icase).worktree.conf' >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0|1) return "$rc" ;;
+    *) die "git konnte nicht sagen, ob .worktree.conf getrackt ist (Exit $rc) - sicherheitshalber nichts geladen" ;;
+  esac
 }
-conf_ask_trust() { # zeigt die Datei (oder die Aenderung) und fragt; ohne Terminal oder bei Nein: Abbruch
-  local conf="$1" old="" answer=""
+conf_hash() { # Hash der rohen Bytes: --no-filters, sonst braechten git-Filter (ident, clean) verschiedene Dateien auf denselben Hash
+  git hash-object --no-filters -- "$1"
+}
+conf_trusted() { # conf_trusted <datei> -> 0, wenn genau dieser Inhalt fuer dieses Repo freigegeben ist
+  [ -f "$TRUST_FILE" ] && grep -qxF -- "$(conf_hash "$1") $REPO_ROOT" "$TRUST_FILE"
+}
+conf_ask_trust() { # conf_ask_trust <pfad> <schnappschuss>: zeigt den Schnappschuss (oder die Aenderung) und fragt
+  # Gezeigt, gehasht und spaeter geladen wird derselbe Schnappschuss - wer die Datei waehrend
+  # der Rueckfrage tauscht, aendert nichts an dem, was laeuft oder freigegeben wird.
+  local conf="$1" snap="$2" old="" answer=""
   # Freigeben kann nur ein Mensch am Terminal: Eingabe und Meldungen muessen beide eines sein.
   # Ein Agent, ein Timer oder eine Pipe ("echo j | wt ...") bekommt den Abbruch.
   if ! { [ -t 0 ] && [ -t 2 ]; }; then
+    rm -f "$snap"
     die "$conf ist eingecheckt und nicht freigegeben - sie liefe als Shell-Code. Einmal im Terminal 'wt list' aufrufen, die Datei ansehen und bestaetigen."
+  fi
+  # Steuerzeichen (Escape, Wagenruecklauf ...) koennen im Terminal verbergen, was in der Datei steht.
+  if [ "$(LC_ALL=C tr -d '\11\12\40-\176\200-\377' < "$snap" | wc -c | tr -d ' ')" != 0 ]; then
+    rm -f "$snap"
+    die "$conf enthaelt Steuerzeichen - sie wird nicht zur Freigabe angeboten. Datei im Editor pruefen (z.B. cat -v)."
   fi
   if [ -f "$TRUST_FILE" ]; then
     old=$(awk -v r="$REPO_ROOT" '{ h = $1; sub(/^[^ ]+ /, ""); if ($0 == r) last = h } END { print last }' "$TRUST_FILE")
   fi
   if [ -n "$old" ] && git -C "$REPO_ROOT" cat-file -e "$old" 2>/dev/null; then
     note "$conf ist eingecheckt und hat sich seit deiner letzten Freigabe geaendert:"
-    git -C "$REPO_ROOT" cat-file -p "$old" | diff -u --label "freigegeben" --label "jetzt" - "$conf" >&2 || true
+    git -C "$REPO_ROOT" cat-file -p "$old" | diff -a -u --label "freigegeben" --label "jetzt" - "$snap" | LC_ALL=C tr -d '\000-\010\013-\037\177' >&2 || true
   else
     note "$conf ist eingecheckt und noch nicht freigegeben. Inhalt:"
-    cat -- "$conf" >&2
+    cat -- "$snap" >&2
   fi
   printf '\n%sDiese Datei laeuft bei jedem wt-Befehl als Shell-Code. Freigeben? [j/N] %s' "$C_NOTE" "$C_OFF" >&2
   read -r answer || answer=""
   case "$answer" in
     j|J|ja|Ja|y|Y|yes) ;;
-    *) die "nicht freigegeben - $conf wurde nicht geladen" ;;
+    *) rm -f "$snap"; die "nicht freigegeben - $conf wurde nicht geladen" ;;
   esac
   mkdir -p "$(dirname "$TRUST_FILE")"
   if [ -f "$TRUST_FILE" ]; then   # alte Freigaben dieses Repos ersetzen, andere Repos behalten
@@ -210,23 +231,29 @@ conf_ask_trust() { # zeigt die Datei (oder die Aenderung) und fragt; ohne Termin
     mv "$TRUST_FILE.tmp" "$TRUST_FILE"
   fi
   # Der freigegebene Stand als Blob im Repo, damit die naechste Rueckfrage die Aenderung zeigen kann.
-  printf '%s %s\n' "$(git -C "$REPO_ROOT" hash-object -w -- "$conf")" "$REPO_ROOT" >> "$TRUST_FILE"
+  printf '%s %s\n' "$(git -C "$REPO_ROOT" hash-object -w --no-filters -- "$snap")" "$REPO_ROOT" >> "$TRUST_FILE"
 }
 
 for conf in "$REPO_ROOT/.worktree.conf" "$HOME/.config/wt/${REPO_NAME}.conf"; do
-  if [ -f "$conf" ] && [ "${1:-}" = "sync" ] && [ "$conf" = "$REPO_ROOT/.worktree.conf" ] \
-     && git -C "$REPO_ROOT" ls-files --error-unmatch -- .worktree.conf >/dev/null 2>&1; then
+  if [ -f "$conf" ] && [ "${1:-}" = "sync" ] && [ "$conf" = "$REPO_ROOT/.worktree.conf" ] && conf_is_tracked; then
     # sync laeuft auch unbeaufsichtigt (Timer) und spult genau diese Datei vor - getrackten Code
     # aus dem Repo fuehrt es darum nie aus; Werte fuer sync gehoeren in die persoenliche Konfig.
     note "sync: getrackte $conf wird nicht geladen (kaeme ungeprueft vom Remote) - Werte in ~/.config/wt/${REPO_NAME}.conf setzen"
     continue
   fi
-  if [ -f "$conf" ] && [ "$conf" = "$REPO_ROOT/.worktree.conf" ] \
-     && git -C "$REPO_ROOT" ls-files --error-unmatch -- .worktree.conf >/dev/null 2>&1; then
+  if [ -f "$conf" ] && [ "$conf" = "$REPO_ROOT/.worktree.conf" ] && conf_is_tracked; then
     # Eine getrackte Datei kommt vom Remote und laeuft hier als Shell-Code: nur mit Freigabe
     # fuer genau diesen Inhalt. help braucht keine Konfig und fragt darum nicht.
     case "${1:-}" in help|-h|--help|"") continue ;; esac
-    conf_trusted "$conf" || conf_ask_trust "$conf"
+    # Ein Schnappschuss: geprueft, gezeigt und geladen wird dieselbe Kopie, nicht dreimal die Datei.
+    conf_snap=$(mktemp) || die "Schnappschuss von $conf gescheitert (mktemp)"
+    cp -- "$conf" "$conf_snap" || die "Schnappschuss von $conf gescheitert (cp)"
+    conf_trusted "$conf_snap" || conf_ask_trust "$conf" "$conf_snap"
+    note "Konfig geladen: $conf"
+    # shellcheck source=/dev/null
+    source "$conf_snap"
+    rm -f "$conf_snap"
+    continue
   fi
   if [ -f "$conf" ]; then
     note "Konfig geladen: $conf"

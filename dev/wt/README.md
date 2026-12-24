@@ -340,6 +340,13 @@ it does not fall back to defaults, because a run without the team values
 could use the wrong port or database. `wt help` needs no approval, and an
 untracked `.worktree.conf` is loaded as before.
 
+Details of the check: the hash is taken over the raw bytes (no git filters);
+`wt` copies the file once and shows, hashes and sources that same copy, so
+swapping the file during the prompt changes nothing; a file with control
+characters (escape, carriage return) is not offered for approval, because a
+terminal could hide what it does; and tracking is matched without regard to
+case, for file systems that ignore it.
+
 See [example.conf](example.conf) for all variables, and [GUIDE.md](GUIDE.md) for
 a worked example that derives a config step by step from a real project. Forge, remote and target branch are auto-detected; override them with `FORGE`, `REMOTE`, `TARGET_BRANCH`. Real config files contain
 internal names (containers, databases, paths) — keep them local.

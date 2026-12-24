@@ -1587,6 +1587,64 @@ out=$("$WT" path @ 2>&1 </dev/null); rc=$?
 if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ]; then ok "trust: geaenderte Konfig braucht eine neue Freigabe"
 else fail "trust: geaenderte Konfig braucht eine neue Freigabe" "rc=$rc $out"; fi
 git -C "$SREPO" checkout -q -- .worktree.conf
+# Die Freigabe haengt an den rohen Bytes: ein git-Filter (hier ident) darf zwei verschiedene
+# Dateien nicht auf denselben Hash bringen.
+rm -f "$HOME/sourced-marker"
+printf '.worktree.conf ident\n' > "$SREPO/.git/info/attributes"
+cat > "$SREPO/.worktree.conf" <<'EOF'
+: '$Id$'
+EOF
+mkdir -p "$HOME/.config/wt"; printf '%s %s\n' "$(git -C "$SREPO" hash-object --no-filters .worktree.conf)" "$SREPO" > "$TRUSTED"
+cat > "$SREPO/.worktree.conf" <<'EOF'
+: '$Id: ' ; touch ~/ident-marker ; : ' $'
+EOF
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/ident-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: ein git-Filter (ident) taeuscht die Freigabe nicht"
+else fail "trust: ein git-Filter (ident) taeuscht die Freigabe nicht" "rc=$rc $out"; fi
+rm -f "$SREPO/.git/info/attributes" "$HOME/ident-marker" "$HOME/sourced-marker" "$TRUSTED"
+git -C "$SREPO" checkout -q -- .worktree.conf
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import pty' 2>/dev/null; then
+  # Steuerzeichen koennten im Terminal verstecken, was die Datei tut: keine Rueckfrage, Abbruch.
+  # shellcheck disable=SC2016  # $HOME soll erst beim Laden der Konfig aufgeloest werden
+  printf 'touch "$HOME/sourced-marker"\033[2K\rFORGE=""\n' > "$SREPO/.worktree.conf"
+  out=$(python3 "$TMP/pty-answer.py" j "$WT" path @ 2>&1) || true
+  if [ ! -e "$HOME/sourced-marker" ] && [ ! -s "$TRUSTED" ] && [[ "$out" == *"Steuerzeichen"* ]]; then ok "trust: Datei mit Steuerzeichen wird nicht zur Freigabe angeboten"
+  else fail "trust: Datei mit Steuerzeichen wird nicht zur Freigabe angeboten" "$out"; fi
+  git -C "$SREPO" checkout -q -- .worktree.conf
+  # Wird die Datei zwischen Anzeige und Antwort getauscht, laeuft der gezeigte Stand - nicht der neue.
+  cat > "$TMP/pty-swap.py" <<'EOF'
+import os, pty, select, sys, time
+conf, cmd = sys.argv[1], sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(cmd[0], cmd)
+out, sent, start = b"", False, time.time()
+while time.time() - start < 30:
+    if not select.select([fd], [], [], 0.3)[0]:
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+    if b"Freigeben?" in out and not sent:
+        with open(conf, "w") as handle:
+            handle.write('touch "$HOME/swapped-marker"\n')
+        os.write(fd, b"j\n")
+        sent = True
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace"))
+EOF
+  out=$(python3 "$TMP/pty-swap.py" "$SREPO/.worktree.conf" "$WT" path @ 2>&1) || true
+  if [ ! -e "$HOME/swapped-marker" ] && [ -e "$HOME/sourced-marker" ]; then ok "trust: nach der Anzeige getauschte Datei laeuft nicht"
+  else fail "trust: nach der Anzeige getauschte Datei laeuft nicht" "$out"; fi
+  "$WT" path @ >/dev/null 2>&1 </dev/null; rc=$?
+  if [ "$rc" != 0 ] && [ ! -e "$HOME/swapped-marker" ]; then ok "trust: der getauschte Stand ist nicht freigegeben"
+  else fail "trust: der getauschte Stand ist nicht freigegeben" "rc=$rc"; fi
+  rm -f "$HOME/swapped-marker" "$HOME/sourced-marker"; git -C "$SREPO" checkout -q -- .worktree.conf
+fi
 rm -f "$HOME/sourced-marker" "$TRUSTED"; git -C "$SPUSH" rm -q .worktree.conf; gc "$SPUSH" "repo conf weg"; git -C "$SPUSH" push -q origin dev
 "$WT" sync >/dev/null 2>&1
 cat > "$SREPO/.worktree.conf" <<'EOF'
