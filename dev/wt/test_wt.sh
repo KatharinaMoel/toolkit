@@ -1528,10 +1528,74 @@ gc "$SPUSH" "repo conf"; git -C "$SPUSH" push -q origin dev
 "$WT" sync >/dev/null 2>&1
 if [ ! -e "$HOME/sourced-marker" ] && [ -f "$SREPO/.worktree.conf" ]; then ok "sync: getrackte .worktree.conf wird nicht geladen"
 else fail "sync: getrackte .worktree.conf wird nicht geladen" "Marker da oder Datei fehlt"; fi
-"$WT" path @ >/dev/null 2>&1
-if [ -e "$HOME/sourced-marker" ]; then ok "andere Befehle laden die Repo-Konfig weiter"; else fail "andere Befehle laden die Repo-Konfig weiter" "kein Marker"; fi
-rm -f "$HOME/sourced-marker"; git -C "$SPUSH" rm -q .worktree.conf; gc "$SPUSH" "repo conf weg"; git -C "$SPUSH" push -q origin dev
+# Getrackte Repo-Konfig: ohne Freigabe laeuft kein Befehl, der sie laden wuerde.
+TRUSTED="$HOME/.config/wt/trusted"
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: getrackte Konfig ohne Freigabe -> Abbruch, nicht geladen"
+else fail "trust: getrackte Konfig ohne Freigabe -> Abbruch, nicht geladen" "rc=$rc $out"; fi
+out=$(printf 'j\n' | "$WT" path @ 2>&1); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ] && [ ! -s "$TRUSTED" ]; then ok "trust: ein 'j' ueber eine Pipe gibt nichts frei"
+else fail "trust: ein 'j' ueber eine Pipe gibt nichts frei" "rc=$rc $out"; fi
+if "$WT" help >/dev/null 2>&1 && [ ! -e "$HOME/sourced-marker" ]; then ok "trust: help laeuft ohne Freigabe und laedt nichts"
+else fail "trust: help laeuft ohne Freigabe und laedt nichts" "Abbruch oder Marker"; fi
+# Die Rueckfrage braucht ein echtes Terminal: ein kleines Python-Skript stellt eines (pty) und
+# tippt die Antwort, sobald die Frage da ist.
+cat > "$TMP/pty-answer.py" <<'EOF'
+import os, pty, select, sys, time
+answer, cmd = sys.argv[1].encode(), sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(cmd[0], cmd)
+out, sent, start = b"", False, time.time()
+while time.time() - start < 30:
+    if not select.select([fd], [], [], 0.3)[0]:
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+    if b"Freigeben?" in out and not sent:
+        os.write(fd, answer + b"\n")
+        sent = True
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace"))
+EOF
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import pty' 2>/dev/null; then
+  out=$(python3 "$TMP/pty-answer.py" n "$WT" path @ 2>&1) || true
+  if [ ! -e "$HOME/sourced-marker" ] && [ ! -s "$TRUSTED" ] && [[ "$out" == *"sourced-marker"* ]]; then ok "trust: im Terminal wird die Datei gezeigt, 'n' laedt nicht"
+  else fail "trust: im Terminal wird die Datei gezeigt, 'n' laedt nicht" "$out"; fi
+  out=$(python3 "$TMP/pty-answer.py" j "$WT" path @ 2>&1) || true
+  if [ -e "$HOME/sourced-marker" ] && grep -q " $SREPO\$" "$TRUSTED"; then ok "trust: 'j' im Terminal gibt frei und laedt"
+  else fail "trust: 'j' im Terminal gibt frei und laedt" "$out"; fi
+  echo '# geaendert' >> "$SREPO/.worktree.conf"
+  out=$(python3 "$TMP/pty-answer.py" n "$WT" path @ 2>&1) || true
+  if [[ "$out" == *"+# geaendert"* ]]; then ok "trust: nach einer Aenderung zeigt die Rueckfrage den Unterschied"
+  else fail "trust: nach einer Aenderung zeigt die Rueckfrage den Unterschied" "$out"; fi
+  git -C "$SREPO" checkout -q -- .worktree.conf
+else
+  mkdir -p "$HOME/.config/wt"; printf '%s %s\n' "$(git -C "$SREPO" hash-object .worktree.conf)" "$SREPO" > "$TRUSTED"
+  printf 'skip  trust: kein python3 mit pty - Rueckfrage im Terminal ungeprueft\n'
+fi
+rm -f "$HOME/sourced-marker"
+"$WT" path @ >/dev/null 2>&1 </dev/null
+if [ -e "$HOME/sourced-marker" ]; then ok "trust: freigegebene Konfig laedt ohne Rueckfrage"; else fail "trust: freigegebene Konfig laedt ohne Rueckfrage" "kein Marker"; fi
+rm -f "$HOME/sourced-marker"; echo '# geaendert' >> "$SREPO/.worktree.conf"
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ]; then ok "trust: geaenderte Konfig braucht eine neue Freigabe"
+else fail "trust: geaenderte Konfig braucht eine neue Freigabe" "rc=$rc $out"; fi
+git -C "$SREPO" checkout -q -- .worktree.conf
+rm -f "$HOME/sourced-marker" "$TRUSTED"; git -C "$SPUSH" rm -q .worktree.conf; gc "$SPUSH" "repo conf weg"; git -C "$SPUSH" push -q origin dev
 "$WT" sync >/dev/null 2>&1
+cat > "$SREPO/.worktree.conf" <<'EOF'
+touch "$HOME/sourced-marker"
+EOF
+# ungetrackt: kommt nicht vom Remote
+"$WT" path @ >/dev/null 2>&1 </dev/null
+if [ -e "$HOME/sourced-marker" ]; then ok "trust: ungetrackte Repo-Konfig laedt ohne Freigabe"; else fail "trust: ungetrackte Repo-Konfig laedt ohne Freigabe" "kein Marker"; fi
+rm -f "$HOME/sourced-marker" "$SREPO/.worktree.conf"
 
 push_new main app/migrations/0002_x.py
 out=$("$WT" sync 2>/dev/null)

@@ -330,6 +330,16 @@ come from these files, both read if present, the later one winning:
 1. `<repo>/.worktree.conf` — committed, if a team shares the flow
 2. `~/.config/wt/<reponame>.conf` — personal, keeps the repo clean
 
+Both files are sourced as shell code. A committed `.worktree.conf` arrives
+from the remote, so `wt` loads it only after you approved its exact content:
+in a terminal it shows the file (or the diff since your last approval) and
+asks once; the approval is stored as `<blob hash> <repo>` in
+`~/.config/wt/trusted`. Any change to the file asks again. Without a terminal
+(script, agent, timer) `wt` stops with an error until the file is approved —
+it does not fall back to defaults, because a run without the team values
+could use the wrong port or database. `wt help` needs no approval, and an
+untracked `.worktree.conf` is loaded as before.
+
 See [example.conf](example.conf) for all variables, and [GUIDE.md](GUIDE.md) for
 a worked example that derives a config step by step from a real project. Forge, remote and target branch are auto-detected; override them with `FORGE`, `REMOTE`, `TARGET_BRANCH`. Real config files contain
 internal names (containers, databases, paths) — keep them local.
