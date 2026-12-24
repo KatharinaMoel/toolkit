@@ -1611,6 +1611,12 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import pty' 2>/dev/null; th
   if [ ! -e "$HOME/sourced-marker" ] && [ ! -s "$TRUSTED" ] && [[ "$out" == *"Steuerzeichen"* ]]; then ok "trust: Datei mit Steuerzeichen wird nicht zur Freigabe angeboten"
   else fail "trust: Datei mit Steuerzeichen wird nicht zur Freigabe angeboten" "$out"; fi
   git -C "$SREPO" checkout -q -- .worktree.conf
+  # Bytes ausserhalb von ASCII (C1-Steuerzeichen, Bidi-Umkehr U+202E) erreichen das Terminal nie roh.
+  printf '# \302\233 und \342\200\256 im Kommentar\nFORGE=""\n' > "$SREPO/.worktree.conf"
+  out=$(python3 "$TMP/pty-answer.py" n "$WT" path @ 2>&1) || true
+  if [[ "$out" == *"Freigeben?"* ]] && [[ "$out" != *$'\302\233'* ]] && [[ "$out" != *$'\342\200\256'* ]] && [[ "$out" == *"M-"* ]]; then ok "trust: Nicht-ASCII-Bytes werden in der Rueckfrage sichtbar gemacht"
+  else fail "trust: Nicht-ASCII-Bytes werden in der Rueckfrage sichtbar gemacht" "$out"; fi
+  git -C "$SREPO" checkout -q -- .worktree.conf
   # Wird die Datei zwischen Anzeige und Antwort getauscht, laeuft der gezeigte Stand - nicht der neue.
   cat > "$TMP/pty-swap.py" <<'EOF'
 import os, pty, select, sys, time
@@ -1651,8 +1657,12 @@ cat > "$SREPO/.worktree.conf" <<'EOF'
 touch "$HOME/sourced-marker"
 EOF
 # ungetrackt: kommt nicht vom Remote
-"$WT" path @ >/dev/null 2>&1 </dev/null
-if [ -e "$HOME/sourced-marker" ]; then ok "trust: ungetrackte Repo-Konfig laedt ohne Freigabe"; else fail "trust: ungetrackte Repo-Konfig laedt ohne Freigabe" "kein Marker"; fi
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: auch eine ungetrackte Repo-Konfig braucht die Freigabe"
+else fail "trust: auch eine ungetrackte Repo-Konfig braucht die Freigabe" "rc=$rc $out"; fi
+"$WT" sync >/dev/null 2>&1
+if [ ! -e "$HOME/sourced-marker" ]; then ok "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter"
+else fail "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter" "Marker da"; fi
 rm -f "$HOME/sourced-marker" "$SREPO/.worktree.conf"
 
 push_new main app/migrations/0002_x.py
