@@ -29,6 +29,7 @@ as it is) and with the model they ran on.
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -168,6 +169,11 @@ def read_transcript(path: Path) -> tuple:
     return (title or ai_title or first_prompt), cwd, account, last, entrypoint, model, saved
 
 
+def one_line(text: str) -> str:
+    """No control characters: a line break in a title would split the row, for fzf and in the terminal."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+", " ", text).strip()
+
+
 def resume_args(sid: str, app: str, model: str) -> list:
     """Air chats: fork, so Air (which still appends to its file) and the CLI never share one."""
     args = ["claude", "--resume", sid]
@@ -214,7 +220,7 @@ def pick_and_resume(rows: list) -> int:
     for i, (when, sid, title, cwd, app, account_name, pdir, model, saved) in enumerate(reversed(rows)):
         mark = "  [kios-shutdown]" if saved else ""
         lines.append(f"{i}\t{time.strftime('%d.%m. %H:%M', time.localtime(when))}  {app:<12} "
-                     f"{title[:60]:<60}  {Path(cwd).name if cwd else '~'}{mark}")
+                     f"{title[:60]:<60}  {one_line(Path(cwd).name) if cwd else '~'}{mark}")
     chosen = subprocess.run(
         ["fzf", "--delimiter", "\t", "--with-nth", "2..", "--no-sort", "--prompt", "session> ",
          "--header", "type to filter, arrows + Enter to continue, Esc to cancel\n"
@@ -260,7 +266,7 @@ def main(argv: list) -> int:
             d_title, app, d_account = desktop.get(path.stem, ("", "terminal", ""))
             if entrypoint == "sdk-ts" and path.stem not in desktop:
                 app = "air chat"
-            title = title or d_title or air.get(path.stem) or "(untitled)"
+            title = one_line(title or d_title or air.get(path.stem) or "") or "(untitled)"
             if needle and needle not in f"{title} {cwd}".lower():
                 continue
             account_name = names.get(account, account) or d_account or "?"

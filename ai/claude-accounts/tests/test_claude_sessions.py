@@ -209,6 +209,23 @@ def test_pick_continues_chosen_session_in_its_folder(home, capsys, monkeypatch, 
     assert Path.cwd() == repo
 
 
+def test_control_characters_in_title_and_folder_stay_on_one_line(home, capsys, monkeypatch):
+    transcript(home / ".claude" / "projects" / "-r", "n1", [
+        {"type": "custom-title", "customTitle": "one\ntwo\tthree\x1b[31m"},
+        {"type": "user", "cwd": "/no/such\nfolder", "timestamp": iso(5), "message": {"content": "x"}}])
+    assert "one two three [31m" in run(capsys)
+    seen = {}
+
+    def fake_run(cmd, input, stdout, text):
+        seen["input"] = input
+        return type("R", (), {"returncode": 0, "stdout": input.splitlines()[-1] + "\n"})()
+
+    monkeypatch.setattr(cs.shutil, "which", lambda name: "/usr/bin/fzf")
+    monkeypatch.setattr(cs.subprocess, "run", fake_run)
+    assert cs.main(["--pick"]) == 1  # the folder does not exist
+    assert len(seen["input"].splitlines()) == 1 and "such folder" in seen["input"]
+
+
 def test_pick_without_fzf_or_choice(home, capsys, monkeypatch):
     transcript(home / ".claude" / "projects" / "-r", "x", [{"type": "user", "timestamp": iso(5),
                                                             "message": {"content": "x"}}])
