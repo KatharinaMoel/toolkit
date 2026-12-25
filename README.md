@@ -41,10 +41,6 @@ same early warning before a commit, plus a secret scan of the staged content:
 git config core.hooksPath .githooks   # once per clone; worktrees share it
 ```
 
-A second workflow (`.github/workflows/security.yml`) runs gitleaks over the whole
-history and zizmor over the workflow files. Actions are pinned to a commit hash; the
-comment behind the hash names the version.
-
 - **Opt-in:** git does not clone hook settings, so a fresh `git clone` has no hook
   until you run the command above. Branches created before `.githooks/` existed
   are not covered either.
@@ -66,6 +62,10 @@ comment behind the hash names the version.
   the hook falls back to the local `shellcheck`; `TOOLKIT_SHELLCHECK_IMAGE=` (empty)
   forces that, another value picks a different image.
 - **Bypass once:** `git commit --no-verify`.
+
+A second workflow (`.github/workflows/security.yml`) runs gitleaks over the whole
+history and zizmor over the workflow files. Actions are pinned to a commit hash; the
+comment behind the hash names the version.
 
 ## License
 

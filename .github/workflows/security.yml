@@ -1,4 +1,4 @@
-# Two scans on every push and pull request:
+# Two scans on every pull request and on every push to main:
 # - gitleaks: no secret in any commit of the history, also one that a later commit removed.
 # - zizmor: no known weakness in the workflow files (unpinned actions, script injection, wide tokens).
 # Red gitleaks: revoke the secret first, then clean up. A false positive goes into .gitleaksignore
@@ -33,7 +33,10 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
       - name: Scan the history
         # --redact: the log of a public repo must not show the secret again.
-        run: '"$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose .'
+        # --diff-merges: without it, a secret added while solving a merge conflict is not seen.
+        run: |
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose \
+            --log-opts="--all --full-history --diff-merges=first-parent" .
 
   zizmor:
     runs-on: ubuntu-latest
