@@ -3,7 +3,8 @@
 #      erklaert und gezeigt, dann ausgefuehrt (explain-then-run).
 #
 # Generische Engine; projektspezifische Feinheiten kommen aus einer Konfig:
-#   1. <repo>/.worktree.conf              (im Repo, falls mal team-geteilt)
+#   1. <repo>/.worktree.conf              (im Repo, falls mal team-geteilt; nur nach
+#                                          Freigabe im Terminal, je Inhalt einmal)
 #   2. ~/.config/wt/<reponame>.conf       (persoenlich, haelt das Repo sauber)
 # Ohne Konfig laeuft wt mit Defaults (Worktree anlegen, Dateien kopieren).
 #
@@ -133,6 +134,9 @@ Erklaerungen gehen auf stderr, Ergebnisse auf stdout.
 Repo-Kuerzel vor jedem Worktree-Ordner: WT_PREFIX in der Konfig (abc -> abc-mr-721);
 ein neuer Branch, dessen Slug mit dem Repo-Kuerzel beginnt oder mr-<nr> lautet, wird verweigert.
 Konfig: <repo>/.worktree.conf oder ~/.config/wt/<reponame>.conf
+        Die .worktree.conf im Repo laeuft als Shell-Code und wird nur nach Freigabe
+        geladen: wt zeigt sie im Terminal und fragt, je Inhalt einmal (~/.config/wt/trusted).
+        Ohne Terminal (Skript, Agent, Timer) bricht wt ab, solange die Freigabe fehlt.
 EOF
 }
 
@@ -171,12 +175,98 @@ IDE_CMD="pycharm"              # Befehl fuer 'wt ide'; bekommt den Ordner als Ar
 unset WT_PREFIX   # Repo-Kuerzel vor jedem Worktree-Ordner (abc -> abc-mr-721); nur die Konfig zaehlt:
                   # ungesetzt erinnert 'wt new' daran, WT_PREFIX="" schaltet die Erinnerung ab
 
+# Freigaben fuer getrackte Repo-Konfigs: je Zeile "<git-Blob-Hash> <Hauptordner>". Der Hash
+# haengt am Inhalt - jede Aenderung der Datei braucht eine neue Freigabe.
+TRUST_FILE="$HOME/.config/wt/trusted"
+conf_hash() { # Hash der rohen Bytes des Schnappschusses. Der liegt ausserhalb des Repos, dort greifen keine git-Filter (ident, clean); --no-filters haelt das auch fest, falls jemand einen Pfad im Repo uebergibt
+  git hash-object --no-filters -- "$1"
+}
+conf_trusted() { # conf_trusted <datei> -> 0, wenn genau dieser Inhalt fuer dieses Repo freigegeben ist
+  local hash
+  # Ohne Hash (git scheitert) gilt nichts als freigegeben - sonst passte eine Zeile ohne Hash auf jeden Inhalt.
+  hash=$(conf_hash "$1") || return 1
+  [ -n "$hash" ] || return 1
+  [ -f "$TRUST_FILE" ] && grep -qxF -- "$hash $REPO_ROOT" "$TRUST_FILE"
+}
+conf_ask_trust() { # conf_ask_trust <pfad> <schnappschuss>: zeigt den Schnappschuss (oder die Aenderung) und fragt
+  # Gezeigt, gehasht und spaeter geladen wird derselbe Schnappschuss - wer die Datei waehrend
+  # der Rueckfrage tauscht, aendert nichts an dem, was laeuft oder freigegeben wird.
+  local conf="$1" snap="$2" old="" answer=""
+  # Freigeben kann nur ein Mensch am Terminal: Eingabe und Meldungen muessen beide eines sein.
+  # Ein Agent, ein Timer oder eine Pipe ("echo j | wt ...") bekommt den Abbruch.
+  if ! { [ -t 0 ] && [ -t 2 ]; }; then
+    rm -f "$snap"
+    die "$conf liegt im Repo und ist nicht freigegeben - sie liefe als Shell-Code. Einmal im Terminal 'wt list' aufrufen, die Datei ansehen und bestaetigen."
+  fi
+  # Steuerzeichen (Escape, Wagenruecklauf ...) koennen im Terminal verbergen, was in der Datei steht.
+  if [ "$(LC_ALL=C tr -d '\11\12\40-\176\200-\377' < "$snap" | wc -c | tr -d ' ')" != 0 ]; then
+    rm -f "$snap"
+    die "$conf enthaelt Steuerzeichen - sie wird nicht zur Freigabe angeboten. Datei im Editor pruefen (z.B. cat -v)."
+  fi
+  if [ -f "$TRUST_FILE" ]; then
+    # ENVIRON statt -v: awk -v wertet Backslash-Folgen im Pfad aus, der Vergleich traefe dann nie.
+    old=$(WT_ROOT="$REPO_ROOT" awk '{ h = $1; sub(/^[^ ]+ /, ""); if ($0 == ENVIRON["WT_ROOT"]) last = h } END { print last }' "$TRUST_FILE")
+  fi
+  if [ -n "$old" ] && git -C "$REPO_ROOT" cat-file -e "$old" 2>/dev/null; then
+    note "$conf liegt im Repo und hat sich seit deiner letzten Freigabe geaendert (Nicht-ASCII als M-..):"
+    git -C "$REPO_ROOT" cat-file -p "$old" | diff -a -u --label "freigegeben" --label "jetzt" - "$snap" | LC_ALL=C cat -v >&2 || true
+  else
+    note "$conf liegt im Repo und ist noch nicht freigegeben. Inhalt ($(grep -c '' "$snap") Zeilen, Nicht-ASCII als M-..):"
+    # cat -v: kein Byte ausserhalb von ASCII erreicht das Terminal roh (C1-Steuerzeichen, Bidi-Zeichen).
+    LC_ALL=C cat -v -- "$snap" >&2
+  fi
+  printf '\n%sDiese Datei laeuft bei jedem wt-Befehl als Shell-Code. Freigeben? [j/N] %s' "$C_NOTE" "$C_OFF" >&2
+  read -r answer || answer=""
+  case "$answer" in
+    j|J|ja|Ja|y|Y|yes) ;;
+    *) rm -f "$snap"; die "nicht freigegeben - $conf wurde nicht geladen" ;;
+  esac
+  mkdir -p "$(dirname "$TRUST_FILE")"
+  if [ -f "$TRUST_FILE" ]; then   # alte Freigaben dieses Repos ersetzen, andere Repos behalten
+    WT_ROOT="$REPO_ROOT" awk '{ l = $0; sub(/^[^ ]+ /, ""); if ($0 != ENVIRON["WT_ROOT"]) print l }' "$TRUST_FILE" > "$TRUST_FILE.tmp"
+    mv "$TRUST_FILE.tmp" "$TRUST_FILE"
+  fi
+  # Der freigegebene Stand als Blob im Repo, damit die naechste Rueckfrage die Aenderung zeigen kann.
+  local hash
+  hash=$(git -C "$REPO_ROOT" hash-object -w --no-filters -- "$snap") || hash=""
+  if [ -z "$hash" ]; then
+    note "Freigabe nicht gespeichert (git hash-object gescheitert) - wt fragt beim naechsten Mal wieder"
+    return 0
+  fi
+  printf '%s %s\n' "$hash" "$REPO_ROOT" >> "$TRUST_FILE"
+}
+
 for conf in "$REPO_ROOT/.worktree.conf" "$HOME/.config/wt/${REPO_NAME}.conf"; do
-  if [ -f "$conf" ] && [ "${1:-}" = "sync" ] && [ "$conf" = "$REPO_ROOT/.worktree.conf" ] \
-     && git -C "$REPO_ROOT" ls-files --error-unmatch -- .worktree.conf >/dev/null 2>&1; then
-    # sync laeuft auch unbeaufsichtigt (Timer) und spult genau diese Datei vor - getrackten Code
-    # aus dem Repo fuehrt es darum nie aus; Werte fuer sync gehoeren in die persoenliche Konfig.
-    note "sync: getrackte $conf wird nicht geladen (kaeme ungeprueft vom Remote) - Werte in ~/.config/wt/${REPO_NAME}.conf setzen"
+  if [ -f "$conf" ] && [ "$conf" = "$REPO_ROOT/.worktree.conf" ]; then
+    # Die Datei im Repo laeuft hier als Shell-Code und kann vom Remote kommen: nur mit Freigabe
+    # fuer genau diesen Inhalt - gleich, ob git sie trackt. (Am Namen laesst sich "ungetrackt"
+    # nicht sicher erkennen: Dateisysteme falten Gross-/Kleinschreibung und Unicode anders als git.)
+    # help braucht keine Konfig und fragt darum nicht.
+    case "${1:-}" in help|-h|--help|"") continue ;; esac
+    # Ein Schnappschuss: geprueft, gezeigt und geladen wird dieselbe Kopie, nicht dreimal die Datei.
+    # Die Freigabe-Datei hat eine Zeile je Repo. Ein Zeilenumbruch im Pfad schriebe eine zweite,
+    # frei waehlbare Zeile - und damit eine Freigabe fuer ein anderes Repo.
+    case "$REPO_ROOT" in *$'\n'*|*$'\r'*) die "Repo-Pfad enthaelt einen Zeilenumbruch - .worktree.conf wird nicht geladen" ;; esac
+    conf_snap=$(mktemp) || die "Schnappschuss von $conf gescheitert (mktemp)"
+    # Kein Rest in /tmp, auch wenn die Konfig selbst abbricht oder jemand Ctrl-C drueckt.
+    trap 'rm -f "$conf_snap"' EXIT
+    cp -- "$conf" "$conf_snap" || die "Schnappschuss von $conf gescheitert (cp)"
+    if ! conf_trusted "$conf_snap"; then
+      if [ "${1:-}" = "sync" ]; then
+        # sync laeuft auch unbeaufsichtigt (Timer) und spult genau diese Datei vor: ohne Freigabe
+        # nicht laden, aber weiterlaufen. Werte fuer sync gehoeren in die persoenliche Konfig.
+        rm -f "$conf_snap"
+        trap - EXIT
+        note "sync: $conf ist nicht freigegeben und wird nicht geladen - einmal im Terminal 'wt list' aufrufen und bestaetigen, oder Werte in ~/.config/wt/${REPO_NAME}.conf setzen"
+        continue
+      fi
+      conf_ask_trust "$conf" "$conf_snap"
+    fi
+    note "Konfig geladen: $conf"
+    # shellcheck source=/dev/null
+    source "$conf_snap"
+    rm -f "$conf_snap"
+    trap - EXIT
     continue
   fi
   if [ -f "$conf" ]; then
