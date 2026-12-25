@@ -178,7 +178,7 @@ unset WT_PREFIX   # Repo-Kuerzel vor jedem Worktree-Ordner (abc -> abc-mr-721); 
 # Freigaben fuer getrackte Repo-Konfigs: je Zeile "<git-Blob-Hash> <Hauptordner>". Der Hash
 # haengt am Inhalt - jede Aenderung der Datei braucht eine neue Freigabe.
 TRUST_FILE="$HOME/.config/wt/trusted"
-conf_hash() { # Hash der rohen Bytes: --no-filters, sonst braechten git-Filter (ident, clean) verschiedene Dateien auf denselben Hash
+conf_hash() { # Hash der rohen Bytes des Schnappschusses. Der liegt ausserhalb des Repos, dort greifen keine git-Filter (ident, clean); --no-filters haelt das auch fest, falls jemand einen Pfad im Repo uebergibt
   git hash-object --no-filters -- "$1"
 }
 conf_trusted() { # conf_trusted <datei> -> 0, wenn genau dieser Inhalt fuer dieses Repo freigegeben ist
@@ -200,13 +200,14 @@ conf_ask_trust() { # conf_ask_trust <pfad> <schnappschuss>: zeigt den Schnappsch
     die "$conf enthaelt Steuerzeichen - sie wird nicht zur Freigabe angeboten. Datei im Editor pruefen (z.B. cat -v)."
   fi
   if [ -f "$TRUST_FILE" ]; then
-    old=$(awk -v r="$REPO_ROOT" '{ h = $1; sub(/^[^ ]+ /, ""); if ($0 == r) last = h } END { print last }' "$TRUST_FILE")
+    # ENVIRON statt -v: awk -v wertet Backslash-Folgen im Pfad aus, der Vergleich traefe dann nie.
+    old=$(WT_ROOT="$REPO_ROOT" awk '{ h = $1; sub(/^[^ ]+ /, ""); if ($0 == ENVIRON["WT_ROOT"]) last = h } END { print last }' "$TRUST_FILE")
   fi
   if [ -n "$old" ] && git -C "$REPO_ROOT" cat-file -e "$old" 2>/dev/null; then
     note "$conf liegt im Repo und hat sich seit deiner letzten Freigabe geaendert (Nicht-ASCII als M-..):"
     git -C "$REPO_ROOT" cat-file -p "$old" | diff -a -u --label "freigegeben" --label "jetzt" - "$snap" | LC_ALL=C cat -v >&2 || true
   else
-    note "$conf liegt im Repo und ist noch nicht freigegeben. Inhalt (Nicht-ASCII als M-..):"
+    note "$conf liegt im Repo und ist noch nicht freigegeben. Inhalt ($(wc -l < "$snap" | tr -d ' ') Zeilen, Nicht-ASCII als M-..):"
     # cat -v: kein Byte ausserhalb von ASCII erreicht das Terminal roh (C1-Steuerzeichen, Bidi-Zeichen).
     LC_ALL=C cat -v -- "$snap" >&2
   fi
@@ -218,7 +219,7 @@ conf_ask_trust() { # conf_ask_trust <pfad> <schnappschuss>: zeigt den Schnappsch
   esac
   mkdir -p "$(dirname "$TRUST_FILE")"
   if [ -f "$TRUST_FILE" ]; then   # alte Freigaben dieses Repos ersetzen, andere Repos behalten
-    awk -v r="$REPO_ROOT" '{ l = $0; sub(/^[^ ]+ /, ""); if ($0 != r) print l }' "$TRUST_FILE" > "$TRUST_FILE.tmp"
+    WT_ROOT="$REPO_ROOT" awk '{ l = $0; sub(/^[^ ]+ /, ""); if ($0 != ENVIRON["WT_ROOT"]) print l }' "$TRUST_FILE" > "$TRUST_FILE.tmp"
     mv "$TRUST_FILE.tmp" "$TRUST_FILE"
   fi
   # Der freigegebene Stand als Blob im Repo, damit die naechste Rueckfrage die Aenderung zeigen kann.
@@ -233,14 +234,19 @@ for conf in "$REPO_ROOT/.worktree.conf" "$HOME/.config/wt/${REPO_NAME}.conf"; do
     # help braucht keine Konfig und fragt darum nicht.
     case "${1:-}" in help|-h|--help|"") continue ;; esac
     # Ein Schnappschuss: geprueft, gezeigt und geladen wird dieselbe Kopie, nicht dreimal die Datei.
+    # Die Freigabe-Datei hat eine Zeile je Repo. Ein Zeilenumbruch im Pfad schriebe eine zweite,
+    # frei waehlbare Zeile - und damit eine Freigabe fuer ein anderes Repo.
+    case "$REPO_ROOT" in *$'\n'*|*$'\r'*) die "Repo-Pfad enthaelt einen Zeilenumbruch - .worktree.conf wird nicht geladen" ;; esac
     conf_snap=$(mktemp) || die "Schnappschuss von $conf gescheitert (mktemp)"
+    # Kein Rest in /tmp, auch wenn die Konfig selbst abbricht oder jemand Ctrl-C drueckt.
+    trap 'rm -f "$conf_snap"' EXIT
     cp -- "$conf" "$conf_snap" || die "Schnappschuss von $conf gescheitert (cp)"
     if ! conf_trusted "$conf_snap"; then
       if [ "${1:-}" = "sync" ]; then
         # sync laeuft auch unbeaufsichtigt (Timer) und spult genau diese Datei vor: ohne Freigabe
         # nicht laden, aber weiterlaufen. Werte fuer sync gehoeren in die persoenliche Konfig.
         rm -f "$conf_snap"
-        note "sync: $conf ist nicht freigegeben und wird nicht geladen - Werte in ~/.config/wt/${REPO_NAME}.conf setzen"
+        note "sync: $conf ist nicht freigegeben und wird nicht geladen - einmal im Terminal 'wt list' aufrufen und bestaetigen, oder Werte in ~/.config/wt/${REPO_NAME}.conf setzen"
         continue
       fi
       conf_ask_trust "$conf" "$conf_snap"
@@ -249,6 +255,7 @@ for conf in "$REPO_ROOT/.worktree.conf" "$HOME/.config/wt/${REPO_NAME}.conf"; do
     # shellcheck source=/dev/null
     source "$conf_snap"
     rm -f "$conf_snap"
+    trap - EXIT
     continue
   fi
   if [ -f "$conf" ]; then

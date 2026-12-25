@@ -1656,13 +1656,46 @@ rm -f "$HOME/sourced-marker" "$TRUSTED"; git -C "$SPUSH" rm -q .worktree.conf; g
 cat > "$SREPO/.worktree.conf" <<'EOF'
 touch "$HOME/sourced-marker"
 EOF
-# ungetrackt: kommt nicht vom Remote
+# ungetrackt: braucht die Freigabe genauso (am Namen laesst sich "ungetrackt" nicht sicher erkennen)
 out=$("$WT" path @ 2>&1 </dev/null); rc=$?
 if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: auch eine ungetrackte Repo-Konfig braucht die Freigabe"
 else fail "trust: auch eine ungetrackte Repo-Konfig braucht die Freigabe" "rc=$rc $out"; fi
-"$WT" sync >/dev/null 2>&1
-if [ ! -e "$HOME/sourced-marker" ]; then ok "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter"
-else fail "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter" "Marker da"; fi
+out=$("$WT" sync 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ ! -e "$HOME/sourced-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter"
+else fail "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter" "rc=$rc $out"; fi
+
+# Ein Zeilenumbruch im Ordnernamen schriebe eine zweite, frei waehlbare Zeile in die Freigabe-Datei.
+NLREPO="$TMP/harmlos
+0000000000000000000000000000000000000000 $SREPO"
+git init -q -b main "$NLREPO"
+git -C "$NLREPO" -c user.name=t -c user.email=t@example.org commit -q --allow-empty -m start
+printf 'FORGE=""\n' > "$NLREPO/.worktree.conf"
+out=$(cd "$NLREPO" && "$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [[ "$out" == *"Zeilenumbruch"* ]]; then ok "trust: Repo-Pfad mit Zeilenumbruch wird abgelehnt"
+else fail "trust: Repo-Pfad mit Zeilenumbruch wird abgelehnt" "rc=$rc $out"; fi
+
+# Ein Backslash im Ordnernamen: die alte Freigabe wird trotzdem ersetzt, nicht behalten.
+BSREPO="$TMP/a\\tb"
+git init -q -b main "$BSREPO"
+git -C "$BSREPO" -c user.name=t -c user.email=t@example.org commit -q --allow-empty -m start
+printf 'FORGE=""\n' > "$BSREPO/.worktree.conf"
+if command -v python3 >/dev/null 2>&1; then
+  (cd "$BSREPO" && python3 "$TMP/pty-answer.py" j "$WT" path @ >/dev/null 2>&1) || true
+  printf 'FORGE=""\n# neu\n' > "$BSREPO/.worktree.conf"
+  out=$(cd "$BSREPO" && python3 "$TMP/pty-answer.py" j "$WT" path @ 2>&1) || true
+  printf 'FORGE=""\n' > "$BSREPO/.worktree.conf"
+  out2=$(cd "$BSREPO" && "$WT" path @ 2>&1 </dev/null); rc=$?
+  if [ "$rc" != 0 ] && [[ "$out" == *"+# neu"* ]] && [ "$(grep -cF "$BSREPO" "$TRUSTED")" = 1 ]; then ok "trust: Backslash im Pfad - alte Freigabe wird ersetzt"
+  else fail "trust: Backslash im Pfad - alte Freigabe wird ersetzt" "rc=$rc out=$out out2=$out2"; fi
+fi
+
+# Bricht die Konfig selbst ab, bleibt kein Schnappschuss liegen.
+SNAPTMP="$TMP/snaptmp"; mkdir -p "$SNAPTMP"
+printf 'exit 3\n' > "$SREPO/.worktree.conf"
+printf '%s %s\n' "$(git -C "$SREPO" hash-object --no-filters .worktree.conf)" "$SREPO" >> "$TRUSTED"
+(cd "$SREPO" && TMPDIR="$SNAPTMP" "$WT" path @ >/dev/null 2>&1 </dev/null) || true
+if [ -z "$(ls -A "$SNAPTMP")" ]; then ok "trust: kein Schnappschuss bleibt liegen, wenn die Konfig abbricht"
+else fail "trust: kein Schnappschuss bleibt liegen, wenn die Konfig abbricht" "$(ls -A "$SNAPTMP")"; fi
 rm -f "$HOME/sourced-marker" "$SREPO/.worktree.conf"
 
 push_new main app/migrations/0002_x.py

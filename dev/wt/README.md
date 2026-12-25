@@ -336,7 +336,7 @@ content, whether git tracks it or not:
 in a terminal it shows the file (or the diff since your last approval) and
 asks once; the approval is stored as `<blob hash> <repo>` in
 `~/.config/wt/trusted`. Any change to the file asks again. Without a terminal
-(script, agent, timer) `wt` stops with an error until the file is approved —
+(script, pipe, timer) `wt` stops with an error until the file is approved —
 it does not fall back to defaults, because a run without the team values
 could use the wrong port or database. `wt help` needs no approval; `sync`
 skips an unapproved file and carries on. The personal config needs no approval.
@@ -348,6 +348,11 @@ characters (escape, carriage return) is not offered for approval, because a
 terminal could hide what it does; and the prompt prints the file through
 `cat -v`, so bytes outside ASCII show up as `M-…` instead of reaching the
 terminal.
+
+What this does not stop: a program that may write to your home directory can
+add a line to `~/.config/wt/trusted` itself, and one that opens a
+pseudo-terminal can answer the prompt. The check guards against code that
+arrives with a pull and would otherwise run unseen; it is not a sandbox.
 
 See [example.conf](example.conf) for all variables, and [GUIDE.md](GUIDE.md) for
 a worked example that derives a config step by step from a real project. Forge, remote and target branch are auto-detected; override them with `FORGE`, `REMOTE`, `TARGET_BRANCH`. Real config files contain
