@@ -1,8 +1,9 @@
 # Two scans on every pull request and on every push to main:
 # - gitleaks: no secret in any commit of the history, also one that a later commit removed.
 # - zizmor: no known weakness in the workflow files (unpinned actions, script injection, wide tokens).
-# Red gitleaks: revoke the secret first, then clean up. A false positive goes into .gitleaksignore
-# (one fingerprint per line, printed with the finding).
+# Red gitleaks: revoke the secret first, then clean up. A false positive goes into .gitleaksignore,
+# one per line as file:rule:line. Leave out the commit hash in front of the printed fingerprint: on a pull request
+# the finding also shows up in GitHub's test merge, and that hash changes with every run.
 name: security
 
 on:
