@@ -151,9 +151,9 @@ def test_air_chat_marked_titled_and_forked_with_its_model(home, capsys):
         {"type": "assistant", "timestamp": iso(50), "message": {"model": "claude-sonnet-5-5", "content": []}},
         {"type": "assistant", "timestamp": iso(40), "message": {"model": "<synthetic>", "content": []}},
     ])
-    air_list(home, "c1", "MiA: from Air")
+    air_list(home, "c1", "title from Air")
     out = run(capsys)
-    assert "MiA: from Air" in out and "air chat, account" in out
+    assert "title from Air" in out and "air chat, account" in out
     assert "cd /repo && claude --resume c1 --fork-session --model claude-sonnet-5-5" in out
 
 
@@ -226,14 +226,59 @@ def test_control_characters_in_title_and_folder_stay_on_one_line(home, capsys, m
     assert len(seen["input"].splitlines()) == 1 and "such folder" in seen["input"]
 
 
+def test_wrong_types_do_not_break_the_list(home, capsys):
+    pdir = home / ".claude" / "projects" / "-r"
+    ok = {"type": "user", "cwd": "/r", "timestamp": iso(5), "message": {"content": "good prompt"}}
+    odd = [{"type": "assistant", "message": "text"}, {"type": "user", "message": ["x"]},
+           {"type": "user", "message": {"content": [{"type": "text", "text": None}]}},
+           {"type": "custom-title", "customTitle": ["a"]}, {"type": "custom-title", "customTitle": 7},
+           {"type": "ai-title", "aiTitle": {"a": 1}}]
+    for i, rec in enumerate(odd):
+        transcript(pdir, f"odd{i}", [rec, ok])
+    transcript(pdir, "surrogate", [{"type": "custom-title", "customTitle": "half \ud800 char"}, ok])
+    (home / ".air").mkdir()
+    (home / ".air" / "session-lists.json").write_text(json.dumps({"hosts": {"h": {"sessions": {
+        "1": {"title": "t", "_meta": "text"}, "2": {"title": "t", "_meta": {"x-air-ij": {"agentSessionId": ["l"]}}}}}}}))
+    out = run(capsys)
+    assert out.count("good prompt") == len(odd) and "half ? char" in out
+
+
+def test_air_chat_continued_in_the_terminal_is_not_forked_again(home, capsys):
+    transcript(home / ".claude" / "projects" / "-r", "m1", [
+        {"type": "user", "cwd": "/r", "entrypoint": "sdk-ts", "timestamp": iso(9), "message": {"content": "a"}},
+        {"type": "user", "cwd": "/r", "entrypoint": "cli", "timestamp": iso(5), "message": {"content": "b"}}])
+    out = run(capsys)
+    assert "terminal, account" in out and "--fork-session" not in out
+
+
+def test_mentioning_kios_shutdown_is_not_saved(home, capsys):
+    transcript(home / ".claude" / "projects" / "-r", "q", [
+        {"type": "user", "timestamp": iso(5), "message": {"content": "what does /kios-shutdown do?"}}])
+    assert "[kios-shutdown]" not in run(capsys)
+
+
+def test_pick_refuses_other_storage_and_missing_claude(home, capsys, monkeypatch, tmp_path):
+    rec = [{"type": "user", "cwd": str(tmp_path), "timestamp": iso(5), "message": {"content": "x"}}]
+    monkeypatch.setattr(cs.subprocess, "run", lambda cmd, input, **k: type(
+        "R", (), {"returncode": 0, "stdout": input.splitlines()[0] + "\n"})())
+    monkeypatch.setattr(cs.os, "execvp", lambda *a: pytest.fail("must not start"))
+    monkeypatch.setattr(cs.shutil, "which", lambda name: "/usr/bin/fzf" if name == "fzf" else None)
+    transcript(home / ".claude" / "projects" / "-r", "here", rec)
+    assert cs.main(["--pick"]) == 1 and "claude not found" in capsys.readouterr().err
+    (home / ".claude" / "projects" / "-r" / "here.jsonl").unlink()
+    monkeypatch.setattr(cs.shutil, "which", lambda name: f"/usr/bin/{name}")
+    transcript(home / ".claude-other" / "projects" / "-r", "there", rec)
+    assert cs.main(["--pick"]) == 1 and "claude-as" in capsys.readouterr().err
+
+
 def test_pick_without_fzf_or_choice(home, capsys, monkeypatch):
     transcript(home / ".claude" / "projects" / "-r", "x", [{"type": "user", "timestamp": iso(5),
                                                             "message": {"content": "x"}}])
     monkeypatch.setattr(cs.shutil, "which", lambda name: None)
-    assert cs.main(["--pick"]) == 1 and "needs fzf" in capsys.readouterr().out
+    assert cs.main(["--pick"]) == 1 and "needs fzf" in capsys.readouterr().err
     monkeypatch.setattr(cs.shutil, "which", lambda name: "/usr/bin/fzf")
     monkeypatch.setattr(cs.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 130, "stdout": ""})())
-    assert cs.main(["--pick"]) == 1 and "Nothing chosen" in capsys.readouterr().out
+    assert cs.main(["--pick"]) == 1 and "Nothing chosen" in capsys.readouterr().err
 
 
 def test_unknown_option_is_refused_not_searched(home, capsys):

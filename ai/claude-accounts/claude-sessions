@@ -73,6 +73,14 @@ def project_dirs() -> list:
     return dirs
 
 
+def as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def as_text(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
 def desktop_entries(names: dict) -> dict:
     """session id -> (title, app, account name) from the desktop apps' session lists."""
     result = {}
@@ -82,12 +90,12 @@ def desktop_entries(names: dict) -> dict:
         for f in app_dir.glob("claude-code-sessions/*/*/local_*.json"):
             account = f.parent.parent.name[:8]
             try:
-                data = json.loads(f.read_text(errors="replace"))
-            except (OSError, json.JSONDecodeError):
+                data = as_dict(json.loads(f.read_text(errors="replace")))
+            except (OSError, ValueError, RecursionError):
                 continue
-            sid = data.get("cliSessionId") if isinstance(data, dict) else None
+            sid = as_text(data.get("cliSessionId"))
             if sid:
-                result[sid] = (data.get("title") or "", app, names.get(account, account))
+                result[sid] = (as_text(data.get("title")), app, names.get(account, account))
     return result
 
 
@@ -96,18 +104,14 @@ def air_titles() -> dict:
     result = {}
     try:
         data = json.loads((Path.home() / ".air" / "session-lists.json").read_text(errors="replace"))
-        hosts = data.get("hosts") or {}
-    except (OSError, json.JSONDecodeError, AttributeError):
+    except (OSError, ValueError, RecursionError):
         return result
-    for host in hosts.values() if isinstance(hosts, dict) else []:
-        sessions = host.get("sessions") if isinstance(host, dict) else None
-        for entry in (sessions or {}).values() if isinstance(sessions, dict) else []:
-            if not isinstance(entry, dict):
-                continue
-            meta = (entry.get("_meta") or {}).get("x-air-ij") or {}
-            sid = meta.get("agentSessionId") if isinstance(meta, dict) else None
-            if sid and entry.get("title"):
-                result[sid] = str(entry["title"])
+    for host in as_dict(as_dict(data).get("hosts")).values():
+        for entry in as_dict(as_dict(host).get("sessions")).values():
+            meta = as_dict(as_dict(as_dict(entry).get("_meta")).get("x-air-ij"))
+            sid = as_text(meta.get("agentSessionId"))
+            if sid and as_text(entry.get("title")):
+                result[sid] = entry["title"]
     return result
 
 
@@ -115,14 +119,20 @@ def prompt_text(rec: dict) -> str:
     """Text a person typed (slash commands included); "" for tool results and meta records."""
     if rec.get("isMeta"):
         return ""
-    content = (rec.get("message") or {}).get("content")
+    content = as_dict(rec.get("message")).get("content")
     if isinstance(content, str):
         return content
     if isinstance(content, list):
         if any(isinstance(c, dict) and c.get("type") == "tool_result" for c in content):
             return ""
-        return " ".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+        return " ".join(as_text(c.get("text")) for c in content if isinstance(c, dict) and c.get("type") == "text")
     return ""
+
+
+def ran_shutdown(text: str) -> bool:
+    """The prompt is the command, or starts or ends with it; a mention in a sentence does not count."""
+    text = text.strip()
+    return "<command-name>/kios-shutdown" in text or text.startswith("/kios-shutdown") or text.endswith("/kios-shutdown")
 
 
 def read_transcript(path: Path) -> tuple:
@@ -137,31 +147,31 @@ def read_transcript(path: Path) -> tuple:
                     continue
                 try:
                     rec = json.loads(line)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     continue
                 if not isinstance(rec, dict):
                     continue
                 kind = rec.get("type")
                 if kind == "custom-title":
-                    title = rec.get("customTitle") or title
+                    title = as_text(rec.get("customTitle")) or title
                 elif kind == "ai-title":
-                    ai_title = rec.get("aiTitle") or rec.get("title") or ai_title
+                    ai_title = as_text(rec.get("aiTitle")) or as_text(rec.get("title")) or ai_title
                 elif kind == "session-owner":
                     account = str(rec.get("accountUuid") or "")[:8] or account
                 if rec.get("timestamp"):
                     last = max(last, str(rec["timestamp"]))
                 if not cwd and rec.get("cwd"):
                     cwd = str(rec["cwd"])
-                if not entrypoint and rec.get("entrypoint"):
+                if rec.get("entrypoint"):  # the last one: an Air chat may have moved to the terminal
                     entrypoint = str(rec["entrypoint"])
                 if kind == "assistant":
-                    m = (rec.get("message") or {}).get("model")
+                    m = as_dict(rec.get("message")).get("model")
                     if isinstance(m, str) and m.startswith("claude-"):
                         model = m
                 if kind == "user":
                     text = prompt_text(rec)
                     if text.strip():
-                        saved = "/kios-shutdown" in text
+                        saved = ran_shutdown(text)
                     if not first_prompt and text.strip() and not text.startswith("<"):
                         first_prompt = text.strip().splitlines()[0][:60]
     except OSError:
@@ -171,6 +181,7 @@ def read_transcript(path: Path) -> tuple:
 
 def one_line(text: str) -> str:
     """No control characters: a line break in a title would split the row, for fzf and in the terminal."""
+    text = text.encode("utf-8", "replace").decode("utf-8")  # half a character pair cannot be printed
     return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+", " ", text).strip()
 
 
@@ -214,7 +225,7 @@ def parse_args(argv: list) -> tuple:
 def pick_and_resume(rows: list) -> int:
     """Newest first in fzf; the chosen session continues in its start folder."""
     if not shutil.which("fzf"):
-        print("--pick needs fzf (sudo dnf install fzf). Without it: copy the cd ... line.")
+        print("--pick needs fzf (sudo dnf install fzf). Without it: copy the cd ... line.", file=sys.stderr)
         return 1
     lines = []
     for i, (when, sid, title, cwd, app, account_name, pdir, model, saved) in enumerate(reversed(rows)):
@@ -227,16 +238,23 @@ def pick_and_resume(rows: list) -> int:
                    "only a session that is not running anywhere else"],
         input="\n".join(lines), stdout=subprocess.PIPE, text=True)
     if chosen.returncode != 0 or not chosen.stdout.strip():
-        print("Nothing chosen.")
+        print("Nothing chosen." if chosen.returncode in (0, 1, 130) else f"fzf failed (exit {chosen.returncode}).",
+              file=sys.stderr)
         return 1
     when, sid, title, cwd, app, account_name, pdir, model, saved = list(reversed(rows))[
         int(chosen.stdout.split("\t", 1)[0])]
     folder = Path(cwd) if cwd else Path.home()
     if not folder.is_dir():
-        print(f"Start folder {folder} no longer exists - claude --resume only finds the session there.")
+        print(f"Start folder {folder} no longer exists - claude --resume only finds the session there.", file=sys.stderr)
+        return 1
+    if pdir.resolve() != (Path.home() / ".claude" / "projects").resolve():
+        print(f"Stored in {pdir} - continue it with claude-as <profile> --resume {sid}", file=sys.stderr)
+        return 1
+    if not shutil.which("claude"):
+        print("claude not found in PATH.", file=sys.stderr)
         return 1
     args = resume_args(sid, app, model)
-    print(f"cd {shlex.quote(str(folder))} && {shlex.join(args)}")
+    print(f"cd {shlex.quote(str(folder))} && {shlex.join(args)}", flush=True)
     os.chdir(folder)
     os.execvp(args[0], args)
     return 0  # not reached: execvp replaces this process

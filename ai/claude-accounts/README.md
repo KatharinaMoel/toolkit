@@ -31,6 +31,7 @@ claude-as work auth status     # which account the profile is logged in with
 claude-sessions                # sessions of the last 2 days
 claude-sessions 7              # last 7 days
 claude-sessions 7 review       # only those with "review" in title or folder
+claude-sessions --pick         # choose one with the arrow keys and continue it (needs fzf)
 ```
 
 Profile names: lowercase letters, digits, `_` and `-`, up to 32 characters.
