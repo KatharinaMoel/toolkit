@@ -353,6 +353,8 @@ What this does not stop: a program that may write to your home directory can
 add a line to `~/.config/wt/trusted` itself, and one that opens a
 pseudo-terminal can answer the prompt. The check guards against code that
 arrives with a pull and would otherwise run unseen; it is not a sandbox.
+An approved config that itself sources other files from the repo pulls in
+their later changes unchecked.
 
 See [example.conf](example.conf) for all variables, and [GUIDE.md](GUIDE.md) for
 a worked example that derives a config step by step from a real project. Forge, remote and target branch are auto-detected; override them with `FORGE`, `REMOTE`, `TARGET_BRANCH`. Real config files contain

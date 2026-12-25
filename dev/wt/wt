@@ -182,7 +182,11 @@ conf_hash() { # Hash der rohen Bytes des Schnappschusses. Der liegt ausserhalb d
   git hash-object --no-filters -- "$1"
 }
 conf_trusted() { # conf_trusted <datei> -> 0, wenn genau dieser Inhalt fuer dieses Repo freigegeben ist
-  [ -f "$TRUST_FILE" ] && grep -qxF -- "$(conf_hash "$1") $REPO_ROOT" "$TRUST_FILE"
+  local hash
+  # Ohne Hash (git scheitert) gilt nichts als freigegeben - sonst passte eine Zeile ohne Hash auf jeden Inhalt.
+  hash=$(conf_hash "$1") || return 1
+  [ -n "$hash" ] || return 1
+  [ -f "$TRUST_FILE" ] && grep -qxF -- "$hash $REPO_ROOT" "$TRUST_FILE"
 }
 conf_ask_trust() { # conf_ask_trust <pfad> <schnappschuss>: zeigt den Schnappschuss (oder die Aenderung) und fragt
   # Gezeigt, gehasht und spaeter geladen wird derselbe Schnappschuss - wer die Datei waehrend
@@ -207,7 +211,7 @@ conf_ask_trust() { # conf_ask_trust <pfad> <schnappschuss>: zeigt den Schnappsch
     note "$conf liegt im Repo und hat sich seit deiner letzten Freigabe geaendert (Nicht-ASCII als M-..):"
     git -C "$REPO_ROOT" cat-file -p "$old" | diff -a -u --label "freigegeben" --label "jetzt" - "$snap" | LC_ALL=C cat -v >&2 || true
   else
-    note "$conf liegt im Repo und ist noch nicht freigegeben. Inhalt ($(wc -l < "$snap" | tr -d ' ') Zeilen, Nicht-ASCII als M-..):"
+    note "$conf liegt im Repo und ist noch nicht freigegeben. Inhalt ($(grep -c '' "$snap") Zeilen, Nicht-ASCII als M-..):"
     # cat -v: kein Byte ausserhalb von ASCII erreicht das Terminal roh (C1-Steuerzeichen, Bidi-Zeichen).
     LC_ALL=C cat -v -- "$snap" >&2
   fi
@@ -223,7 +227,13 @@ conf_ask_trust() { # conf_ask_trust <pfad> <schnappschuss>: zeigt den Schnappsch
     mv "$TRUST_FILE.tmp" "$TRUST_FILE"
   fi
   # Der freigegebene Stand als Blob im Repo, damit die naechste Rueckfrage die Aenderung zeigen kann.
-  printf '%s %s\n' "$(git -C "$REPO_ROOT" hash-object -w --no-filters -- "$snap")" "$REPO_ROOT" >> "$TRUST_FILE"
+  local hash
+  hash=$(git -C "$REPO_ROOT" hash-object -w --no-filters -- "$snap") || hash=""
+  if [ -z "$hash" ]; then
+    note "Freigabe nicht gespeichert (git hash-object gescheitert) - wt fragt beim naechsten Mal wieder"
+    return 0
+  fi
+  printf '%s %s\n' "$hash" "$REPO_ROOT" >> "$TRUST_FILE"
 }
 
 for conf in "$REPO_ROOT/.worktree.conf" "$HOME/.config/wt/${REPO_NAME}.conf"; do
@@ -246,6 +256,7 @@ for conf in "$REPO_ROOT/.worktree.conf" "$HOME/.config/wt/${REPO_NAME}.conf"; do
         # sync laeuft auch unbeaufsichtigt (Timer) und spult genau diese Datei vor: ohne Freigabe
         # nicht laden, aber weiterlaufen. Werte fuer sync gehoeren in die persoenliche Konfig.
         rm -f "$conf_snap"
+        trap - EXIT
         note "sync: $conf ist nicht freigegeben und wird nicht geladen - einmal im Terminal 'wt list' aufrufen und bestaetigen, oder Werte in ~/.config/wt/${REPO_NAME}.conf setzen"
         continue
       fi

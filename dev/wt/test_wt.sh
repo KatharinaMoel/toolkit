@@ -1696,6 +1696,22 @@ printf '%s %s\n' "$(git -C "$SREPO" hash-object --no-filters .worktree.conf)" "$
 (cd "$SREPO" && TMPDIR="$SNAPTMP" "$WT" path @ >/dev/null 2>&1 </dev/null) || true
 if [ -z "$(ls -A "$SNAPTMP")" ]; then ok "trust: kein Schnappschuss bleibt liegen, wenn die Konfig abbricht"
 else fail "trust: kein Schnappschuss bleibt liegen, wenn die Konfig abbricht" "$(ls -A "$SNAPTMP")"; fi
+
+# Scheitert git beim Hashen, darf eine Zeile ohne Hash in der Freigabe-Datei nichts freigeben.
+mkdir -p "$TMP/failgit"
+cat > "$TMP/failgit/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = hash-object ] && exit 1; done
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$TMP/failgit/git"
+cat > "$SREPO/.worktree.conf" <<'EOF'
+touch "$HOME/nohash-marker"
+EOF
+printf ' %s\n' "$SREPO" >> "$TRUSTED"
+out=$(cd "$SREPO" && PATH="$TMP/failgit:$PATH" "$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/nohash-marker" ]; then ok "trust: ohne Hash gilt nichts als freigegeben"
+else fail "trust: ohne Hash gilt nichts als freigegeben" "rc=$rc $out"; fi
 rm -f "$HOME/sourced-marker" "$SREPO/.worktree.conf"
 
 push_new main app/migrations/0002_x.py
