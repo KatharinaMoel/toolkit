@@ -63,6 +63,10 @@ git config core.hooksPath .githooks   # once per clone; worktrees share it
   forces that, another value picks a different image.
 - **Bypass once:** `git commit --no-verify`.
 
+A second workflow (`.github/workflows/security.yml`) runs gitleaks over the whole
+history and zizmor over the workflow files. Actions are pinned to a commit hash; the
+comment behind the hash names the version.
+
 ## License
 
 [MIT](LICENSE)
