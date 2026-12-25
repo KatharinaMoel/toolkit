@@ -1528,10 +1528,191 @@ gc "$SPUSH" "repo conf"; git -C "$SPUSH" push -q origin dev
 "$WT" sync >/dev/null 2>&1
 if [ ! -e "$HOME/sourced-marker" ] && [ -f "$SREPO/.worktree.conf" ]; then ok "sync: getrackte .worktree.conf wird nicht geladen"
 else fail "sync: getrackte .worktree.conf wird nicht geladen" "Marker da oder Datei fehlt"; fi
-"$WT" path @ >/dev/null 2>&1
-if [ -e "$HOME/sourced-marker" ]; then ok "andere Befehle laden die Repo-Konfig weiter"; else fail "andere Befehle laden die Repo-Konfig weiter" "kein Marker"; fi
-rm -f "$HOME/sourced-marker"; git -C "$SPUSH" rm -q .worktree.conf; gc "$SPUSH" "repo conf weg"; git -C "$SPUSH" push -q origin dev
+# Getrackte Repo-Konfig: ohne Freigabe laeuft kein Befehl, der sie laden wuerde.
+TRUSTED="$HOME/.config/wt/trusted"
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: getrackte Konfig ohne Freigabe -> Abbruch, nicht geladen"
+else fail "trust: getrackte Konfig ohne Freigabe -> Abbruch, nicht geladen" "rc=$rc $out"; fi
+out=$(printf 'j\n' | "$WT" path @ 2>&1); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ] && [ ! -s "$TRUSTED" ]; then ok "trust: ein 'j' ueber eine Pipe gibt nichts frei"
+else fail "trust: ein 'j' ueber eine Pipe gibt nichts frei" "rc=$rc $out"; fi
+if "$WT" help >/dev/null 2>&1 && [ ! -e "$HOME/sourced-marker" ]; then ok "trust: help laeuft ohne Freigabe und laedt nichts"
+else fail "trust: help laeuft ohne Freigabe und laedt nichts" "Abbruch oder Marker"; fi
+# Die Rueckfrage braucht ein echtes Terminal: ein kleines Python-Skript stellt eines (pty) und
+# tippt die Antwort, sobald die Frage da ist.
+cat > "$TMP/pty-answer.py" <<'EOF'
+import os, pty, select, sys, time
+answer, cmd = sys.argv[1].encode(), sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(cmd[0], cmd)
+out, sent, start = b"", False, time.time()
+while time.time() - start < 30:
+    if not select.select([fd], [], [], 0.3)[0]:
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+    if b"Freigeben?" in out and not sent:
+        os.write(fd, answer + b"\n")
+        sent = True
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace"))
+EOF
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import pty' 2>/dev/null; then
+  out=$(python3 "$TMP/pty-answer.py" n "$WT" path @ 2>&1) || true
+  if [ ! -e "$HOME/sourced-marker" ] && [ ! -s "$TRUSTED" ] && [[ "$out" == *"sourced-marker"* ]]; then ok "trust: im Terminal wird die Datei gezeigt, 'n' laedt nicht"
+  else fail "trust: im Terminal wird die Datei gezeigt, 'n' laedt nicht" "$out"; fi
+  out=$(python3 "$TMP/pty-answer.py" j "$WT" path @ 2>&1) || true
+  if [ -e "$HOME/sourced-marker" ] && grep -q " $SREPO\$" "$TRUSTED"; then ok "trust: 'j' im Terminal gibt frei und laedt"
+  else fail "trust: 'j' im Terminal gibt frei und laedt" "$out"; fi
+  echo '# geaendert' >> "$SREPO/.worktree.conf"
+  out=$(python3 "$TMP/pty-answer.py" n "$WT" path @ 2>&1) || true
+  if [[ "$out" == *"+# geaendert"* ]]; then ok "trust: nach einer Aenderung zeigt die Rueckfrage den Unterschied"
+  else fail "trust: nach einer Aenderung zeigt die Rueckfrage den Unterschied" "$out"; fi
+  git -C "$SREPO" checkout -q -- .worktree.conf
+else
+  mkdir -p "$HOME/.config/wt"; printf '%s %s\n' "$(git -C "$SREPO" hash-object .worktree.conf)" "$SREPO" > "$TRUSTED"
+  printf 'skip  trust: kein python3 mit pty - Rueckfrage im Terminal ungeprueft\n'
+fi
+rm -f "$HOME/sourced-marker"
+"$WT" path @ >/dev/null 2>&1 </dev/null
+if [ -e "$HOME/sourced-marker" ]; then ok "trust: freigegebene Konfig laedt ohne Rueckfrage"; else fail "trust: freigegebene Konfig laedt ohne Rueckfrage" "kein Marker"; fi
+rm -f "$HOME/sourced-marker"; echo '# geaendert' >> "$SREPO/.worktree.conf"
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ]; then ok "trust: geaenderte Konfig braucht eine neue Freigabe"
+else fail "trust: geaenderte Konfig braucht eine neue Freigabe" "rc=$rc $out"; fi
+git -C "$SREPO" checkout -q -- .worktree.conf
+# Die Freigabe haengt an den rohen Bytes: ein git-Filter (hier ident) darf zwei verschiedene
+# Dateien nicht auf denselben Hash bringen.
+rm -f "$HOME/sourced-marker"
+printf '.worktree.conf ident\n' > "$SREPO/.git/info/attributes"
+cat > "$SREPO/.worktree.conf" <<'EOF'
+: '$Id$'
+EOF
+mkdir -p "$HOME/.config/wt"; printf '%s %s\n' "$(git -C "$SREPO" hash-object --no-filters .worktree.conf)" "$SREPO" > "$TRUSTED"
+cat > "$SREPO/.worktree.conf" <<'EOF'
+: '$Id: ' ; touch ~/ident-marker ; : ' $'
+EOF
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/ident-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: ein git-Filter (ident) taeuscht die Freigabe nicht"
+else fail "trust: ein git-Filter (ident) taeuscht die Freigabe nicht" "rc=$rc $out"; fi
+rm -f "$SREPO/.git/info/attributes" "$HOME/ident-marker" "$HOME/sourced-marker" "$TRUSTED"
+git -C "$SREPO" checkout -q -- .worktree.conf
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import pty' 2>/dev/null; then
+  # Steuerzeichen koennten im Terminal verstecken, was die Datei tut: keine Rueckfrage, Abbruch.
+  # shellcheck disable=SC2016  # $HOME soll erst beim Laden der Konfig aufgeloest werden
+  printf 'touch "$HOME/sourced-marker"\033[2K\rFORGE=""\n' > "$SREPO/.worktree.conf"
+  out=$(python3 "$TMP/pty-answer.py" j "$WT" path @ 2>&1) || true
+  if [ ! -e "$HOME/sourced-marker" ] && [ ! -s "$TRUSTED" ] && [[ "$out" == *"Steuerzeichen"* ]]; then ok "trust: Datei mit Steuerzeichen wird nicht zur Freigabe angeboten"
+  else fail "trust: Datei mit Steuerzeichen wird nicht zur Freigabe angeboten" "$out"; fi
+  git -C "$SREPO" checkout -q -- .worktree.conf
+  # Bytes ausserhalb von ASCII (C1-Steuerzeichen, Bidi-Umkehr U+202E) erreichen das Terminal nie roh.
+  printf '# \302\233 und \342\200\256 im Kommentar\nFORGE=""\n' > "$SREPO/.worktree.conf"
+  out=$(python3 "$TMP/pty-answer.py" n "$WT" path @ 2>&1) || true
+  if [[ "$out" == *"Freigeben?"* ]] && [[ "$out" != *$'\302\233'* ]] && [[ "$out" != *$'\342\200\256'* ]] && [[ "$out" == *"M-"* ]]; then ok "trust: Nicht-ASCII-Bytes werden in der Rueckfrage sichtbar gemacht"
+  else fail "trust: Nicht-ASCII-Bytes werden in der Rueckfrage sichtbar gemacht" "$out"; fi
+  git -C "$SREPO" checkout -q -- .worktree.conf
+  # Wird die Datei zwischen Anzeige und Antwort getauscht, laeuft der gezeigte Stand - nicht der neue.
+  cat > "$TMP/pty-swap.py" <<'EOF'
+import os, pty, select, sys, time
+conf, cmd = sys.argv[1], sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(cmd[0], cmd)
+out, sent, start = b"", False, time.time()
+while time.time() - start < 30:
+    if not select.select([fd], [], [], 0.3)[0]:
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+    if b"Freigeben?" in out and not sent:
+        with open(conf, "w") as handle:
+            handle.write('touch "$HOME/swapped-marker"\n')
+        os.write(fd, b"j\n")
+        sent = True
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace"))
+EOF
+  out=$(python3 "$TMP/pty-swap.py" "$SREPO/.worktree.conf" "$WT" path @ 2>&1) || true
+  if [ ! -e "$HOME/swapped-marker" ] && [ -e "$HOME/sourced-marker" ]; then ok "trust: nach der Anzeige getauschte Datei laeuft nicht"
+  else fail "trust: nach der Anzeige getauschte Datei laeuft nicht" "$out"; fi
+  "$WT" path @ >/dev/null 2>&1 </dev/null; rc=$?
+  if [ "$rc" != 0 ] && [ ! -e "$HOME/swapped-marker" ]; then ok "trust: der getauschte Stand ist nicht freigegeben"
+  else fail "trust: der getauschte Stand ist nicht freigegeben" "rc=$rc"; fi
+  rm -f "$HOME/swapped-marker" "$HOME/sourced-marker"; git -C "$SREPO" checkout -q -- .worktree.conf
+fi
+rm -f "$HOME/sourced-marker" "$TRUSTED"; git -C "$SPUSH" rm -q .worktree.conf; gc "$SPUSH" "repo conf weg"; git -C "$SPUSH" push -q origin dev
 "$WT" sync >/dev/null 2>&1
+cat > "$SREPO/.worktree.conf" <<'EOF'
+touch "$HOME/sourced-marker"
+EOF
+# ungetrackt: braucht die Freigabe genauso (am Namen laesst sich "ungetrackt" nicht sicher erkennen)
+out=$("$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/sourced-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: auch eine ungetrackte Repo-Konfig braucht die Freigabe"
+else fail "trust: auch eine ungetrackte Repo-Konfig braucht die Freigabe" "rc=$rc $out"; fi
+out=$("$WT" sync 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ ! -e "$HOME/sourced-marker" ] && [[ "$out" == *"nicht freigegeben"* ]]; then ok "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter"
+else fail "trust: sync laedt eine nicht freigegebene Repo-Konfig nicht und laeuft weiter" "rc=$rc $out"; fi
+
+# Ein Zeilenumbruch im Ordnernamen schriebe eine zweite, frei waehlbare Zeile in die Freigabe-Datei.
+NLREPO="$TMP/harmlos
+0000000000000000000000000000000000000000 $SREPO"
+git init -q -b main "$NLREPO"
+git -C "$NLREPO" -c user.name=t -c user.email=t@example.org commit -q --allow-empty -m start
+printf 'FORGE=""\n' > "$NLREPO/.worktree.conf"
+out=$(cd "$NLREPO" && "$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [[ "$out" == *"Zeilenumbruch"* ]]; then ok "trust: Repo-Pfad mit Zeilenumbruch wird abgelehnt"
+else fail "trust: Repo-Pfad mit Zeilenumbruch wird abgelehnt" "rc=$rc $out"; fi
+
+# Ein Backslash im Ordnernamen: die alte Freigabe wird trotzdem ersetzt, nicht behalten.
+BSREPO="$TMP/a\\tb"
+git init -q -b main "$BSREPO"
+git -C "$BSREPO" -c user.name=t -c user.email=t@example.org commit -q --allow-empty -m start
+printf 'FORGE=""\n' > "$BSREPO/.worktree.conf"
+if command -v python3 >/dev/null 2>&1; then
+  (cd "$BSREPO" && python3 "$TMP/pty-answer.py" j "$WT" path @ >/dev/null 2>&1) || true
+  printf 'FORGE=""\n# neu\n' > "$BSREPO/.worktree.conf"
+  out=$(cd "$BSREPO" && python3 "$TMP/pty-answer.py" j "$WT" path @ 2>&1) || true
+  printf 'FORGE=""\n' > "$BSREPO/.worktree.conf"
+  out2=$(cd "$BSREPO" && "$WT" path @ 2>&1 </dev/null); rc=$?
+  if [ "$rc" != 0 ] && [[ "$out" == *"+# neu"* ]] && [ "$(grep -cF "$BSREPO" "$TRUSTED")" = 1 ]; then ok "trust: Backslash im Pfad - alte Freigabe wird ersetzt"
+  else fail "trust: Backslash im Pfad - alte Freigabe wird ersetzt" "rc=$rc out=$out out2=$out2"; fi
+fi
+
+# Bricht die Konfig selbst ab, bleibt kein Schnappschuss liegen.
+SNAPTMP="$TMP/snaptmp"; mkdir -p "$SNAPTMP"
+printf 'exit 3\n' > "$SREPO/.worktree.conf"
+printf '%s %s\n' "$(git -C "$SREPO" hash-object --no-filters .worktree.conf)" "$SREPO" >> "$TRUSTED"
+(cd "$SREPO" && TMPDIR="$SNAPTMP" "$WT" path @ >/dev/null 2>&1 </dev/null) || true
+if [ -z "$(ls -A "$SNAPTMP")" ]; then ok "trust: kein Schnappschuss bleibt liegen, wenn die Konfig abbricht"
+else fail "trust: kein Schnappschuss bleibt liegen, wenn die Konfig abbricht" "$(ls -A "$SNAPTMP")"; fi
+
+# Scheitert git beim Hashen, darf eine Zeile ohne Hash in der Freigabe-Datei nichts freigeben.
+mkdir -p "$TMP/failgit"
+cat > "$TMP/failgit/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = hash-object ] && exit 1; done
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$TMP/failgit/git"
+cat > "$SREPO/.worktree.conf" <<'EOF'
+touch "$HOME/nohash-marker"
+EOF
+printf ' %s\n' "$SREPO" >> "$TRUSTED"
+out=$(cd "$SREPO" && PATH="$TMP/failgit:$PATH" "$WT" path @ 2>&1 </dev/null); rc=$?
+if [ "$rc" != 0 ] && [ ! -e "$HOME/nohash-marker" ]; then ok "trust: ohne Hash gilt nichts als freigegeben"
+else fail "trust: ohne Hash gilt nichts als freigegeben" "rc=$rc $out"; fi
+rm -f "$HOME/sourced-marker" "$SREPO/.worktree.conf"
 
 push_new main app/migrations/0002_x.py
 out=$("$WT" sync 2>/dev/null)
