@@ -6,27 +6,27 @@ Personal, opinionated dev & productivity tools — built for my own workflow,
 shared in case they're useful. The `ai/` area holds tools that keep work with AI
 agents transparent: you see what an agent is told and keep the overview.
 
-Built and tested on **Fedora Linux**; most tools are plain Bash and should run
-on any Linux. Each tool's README states its actual requirements.
+Built and tested on **Fedora Linux**; the tools are written in Bash or Python and should
+run on any Linux. Each tool's README states its actual requirements.
 
 ## Start here
 
 The tools do not depend on each other: pick one from the [table](#tools), its README says
 how to set it up. Most of them need only a link to the program in this folder. For
-example `repos`, which finds the git clones on your computer:
+example `repos`, which lists the git clones in a folder. It needs Python 3.11 or newer:
 
 ```bash
 git clone https://github.com/KatharinaMoel/toolkit.git
 cd toolkit
 mkdir -p ~/.local/bin
 ln -s "$PWD/dev/repos/repos" ~/.local/bin/repos
-repos scan ~/src          # your folder with git clones; only lists them, changes nothing
+repos scan ~/src          # put your own folder here; only lists clones, changes nothing
 ```
 
 - **`repos: command not found`?** Then `~/.local/bin` is not in your `PATH`. Add it in the
   settings of your shell and open a new terminal.
-- **Keep the folder where it is.** The links point into it. `git pull` here updates every
-  tool that you linked.
+- **Keep the folder where it is.** The links point into it. `git pull` here updates the
+  tools that you linked. A few need their install step again after bigger changes.
 
 ## Principles
 
@@ -34,7 +34,7 @@ repos scan ~/src          # your folder with git clones; only lists them, change
   one-line explanation. No black boxes — running a tool teaches you the steps.
 - **Engine/config split**: tools are generic; project- or machine-specific
   values live in local config files (`~/.config/<tool>/…`) that never enter
-  this repository. Each tool ships an anonymized `example.conf` instead.
+  this repository. Most tools ship an anonymized example file instead.
 - **Fail fast, stay transparent**: `set -euo pipefail`, no silent fallbacks.
 
 ## Tools
@@ -42,9 +42,9 @@ repos scan ~/src          # your folder with git clones; only lists them, change
 | I want to … | Tool | Needs, besides Bash and git |
 |---|---|---|
 | **AI agents** | | |
-| see everything Claude Code can use on one page, and how often I use it | [skill-map](ai/skill-map/) | Python 3.12 |
+| see all skills, commands, plugins and agents of Claude Code on one page, and how often I use them | [skill-map](ai/skill-map/) | Python 3.12 |
 | read what a skill or command really tells the agent, unchanged | [skill-show](ai/skill-show/) | `jq` for plugins and claude.ai skills |
-| use a second Claude account and keep my sessions | [claude-accounts](ai/claude-accounts/) | Claude Code, Python 3, `jq` |
+| use a second Claude account and keep my sessions, or find a recent session again | [claude-accounts](ai/claude-accounts/) | Claude Code, Python 3, `jq` |
 | **Development** | | |
 | review a merge or pull request without touching my main checkout | [wt](dev/wt/) | Docker or Podman only for database copies |
 | read my GitLab merge requests when the server is down | [mr-export](dev/mr-export/) | Python 3.12, `glab` with a login |
@@ -52,11 +52,11 @@ repos scan ~/src          # your folder with git clones; only lists them, change
 | find a forgotten command, procedure or prepared text with one hotkey | [recall](dev/recall/) | `fzf` 0.74, `bat`, Wayland |
 | **Other** | | |
 | connect to the VPN of FU Berlin with the browser login | [fu-vpn](net/fu-vpn/) | `openconnect`, `sudo`, Firefox |
-| turn podcast episodes or other audio into text on my own computer | [transcribe](media/transcribe/) | Python 3.12, `ffmpeg`, `curl` |
+| turn podcast episodes or other audio into text on my own computer | [transcribe](media/transcribe/) | Python 3.12 with a venv, `ffmpeg`, `curl`; downloads a speech model |
 
 Versions are minimum versions. The README of each tool has the full list.
-`wt`, `fu-vpn` and `transcribe` print their messages in German, and the page of
-`skill-map` is in German.
+Some output is in German: the messages of `wt`, `fu-vpn` and `transcribe`, the page of
+`skill-map`, and a few messages of `skill-map` and `mr-export`.
 
 ## Development
 
