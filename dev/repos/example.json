@@ -1,0 +1,8 @@
+{
+  "roots": ["~/src", "~/work"],
+  "repos": [
+    {"path": "~/src/app", "mode": "update"},
+    {"path": "~/src/tool-that-a-timer-runs", "mode": "report"},
+    {"path": "~/src/old-experiment", "mode": "ignore"}
+  ]
+}

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# repos - starter: finds the package relative to its real path, so a symlink
+#         in ~/.local/bin is enough. Standard library only, no venv.
+set -euo pipefail
+
+HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+# -P: do not import Python files from the folder where the user happens to be.
+PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -P -m repos "$@"
