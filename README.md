@@ -9,6 +9,25 @@ agents transparent: you see what an agent is told and keep the overview.
 Built and tested on **Fedora Linux**; most tools are plain Bash and should run
 on any Linux. Each tool's README states its actual requirements.
 
+## Start here
+
+The tools do not depend on each other: pick one from the [table](#tools), its README says
+how to set it up. Most of them need only a link to the program in this folder. For
+example `repos`, which finds the git clones on your computer:
+
+```bash
+git clone https://github.com/KatharinaMoel/toolkit.git
+cd toolkit
+mkdir -p ~/.local/bin
+ln -s "$PWD/dev/repos/repos" ~/.local/bin/repos
+repos scan ~/src          # your folder with git clones; only lists them, changes nothing
+```
+
+- **`repos: command not found`?** Then `~/.local/bin` is not in your `PATH`. Add it in the
+  settings of your shell and open a new terminal.
+- **Keep the folder where it is.** The links point into it. `git pull` here updates every
+  tool that you linked.
+
 ## Principles
 
 - **Explain-then-run**: every command a tool executes is printed first, with a
@@ -20,17 +39,24 @@ on any Linux. Each tool's README states its actual requirements.
 
 ## Tools
 
-| Tool | Area | What it does |
-|------|------|--------------|
-| [ai/skill-map](ai/skill-map/) | ai | One page of every skill, command, plugin and agent Claude Code can use — where it lives, how often it is used, its full text unchanged — with a session start reminder when the page is out of date |
-| [ai/skill-show](ai/skill-show/) | ai | Shows the file behind a Claude Code skill or slash command byte for byte, with its path and the precedence among same-named ones — no model reads it for you |
-| [ai/claude-accounts](ai/claude-accounts/) | ai | A second Claude account next to the first: own login per profile, shared sessions and memory — and one list of recent sessions across accounts and apps with the command to resume each |
-| [dev/wt](dev/wt/) | dev | Disposable git worktrees for parallel MR reviews and branch work — with per-review database copies |
-| [dev/mr-export](dev/mr-export/) | dev | GitLab merge requests — descriptions, threads, approvals, pipeline, images, diffs, and whether each change is already merged (read from Git) — kept as a local snapshot on a timer, with an offline overview for when the server is down |
-| [dev/repos](dev/repos/) | dev | Which local git repositories are out of date — and one command that moves their default branches forward, only where that is safe |
-| [dev/recall](dev/recall/) | dev | One hotkey, one fuzzy list: copy prepared commit/MR texts and forgotten commands, read procedures — with Claude Code as a read-only fallback for fuzzy questions |
-| [net/fu-vpn](net/fu-vpn/) | net | FU Berlin VPN with the browser login via openconnect, without NetworkManager — with the MTU fix, an app icon and a GNOME top bar icon |
-| [media/transcribe](media/transcribe/) | media | Public podcast episodes (or any audio) to Markdown — the publisher's transcript when the feed has one, otherwise local CPU recognition with timestamps; resumable queue for multi-day runs |
+| I want to … | Tool | Needs, besides Bash and git |
+|---|---|---|
+| **AI agents** | | |
+| see everything Claude Code can use on one page, and how often I use it | [skill-map](ai/skill-map/) | Python 3.12 |
+| read what a skill or command really tells the agent, unchanged | [skill-show](ai/skill-show/) | `jq` for plugins and claude.ai skills |
+| use a second Claude account and keep my sessions | [claude-accounts](ai/claude-accounts/) | Claude Code, Python 3, `jq` |
+| **Development** | | |
+| review a merge or pull request without touching my main checkout | [wt](dev/wt/) | Docker or Podman only for database copies |
+| read my GitLab merge requests when the server is down | [mr-export](dev/mr-export/) | Python 3.12, `glab` with a login |
+| know which local git clones are out of date, and update them safely | [repos](dev/repos/) | Python 3.11 |
+| find a forgotten command, procedure or prepared text with one hotkey | [recall](dev/recall/) | `fzf` 0.74, `bat`, Wayland |
+| **Other** | | |
+| connect to the VPN of FU Berlin with the browser login | [fu-vpn](net/fu-vpn/) | `openconnect`, `sudo`, Firefox |
+| turn podcast episodes or other audio into text on my own computer | [transcribe](media/transcribe/) | Python 3.12, `ffmpeg`, `curl` |
+
+Versions are minimum versions. The README of each tool has the full list.
+`wt`, `fu-vpn` and `transcribe` print their messages in German, and the page of
+`skill-map` is in German.
 
 ## Development
 
