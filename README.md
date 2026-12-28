@@ -34,7 +34,7 @@ repos scan ~/src          # put your own folder here; only lists clones, changes
   one-line explanation. No black boxes — running a tool teaches you the steps.
 - **Engine/config split**: tools are generic; project- or machine-specific
   values live in local config files (`~/.config/<tool>/…`) that never enter
-  this repository. Most tools ship an anonymized example file instead.
+  this repository. Each tool ships an anonymized example file instead.
 - **Fail fast, stay transparent**: `set -euo pipefail`, no silent fallbacks.
 
 ## Tools
@@ -42,7 +42,7 @@ repos scan ~/src          # put your own folder here; only lists clones, changes
 | I want to … | Tool | Needs, besides Bash and git |
 |---|---|---|
 | **AI agents** | | |
-| see all skills, commands, plugins and agents of Claude Code on one page, and how often I use them | [skill-map](ai/skill-map/) | Python 3.12 |
+| see all installed skills, commands, plugins and agents of Claude Code on one page, and how often I use them | [skill-map](ai/skill-map/) | Python 3.12 |
 | read what a skill or command really tells the agent, unchanged | [skill-show](ai/skill-show/) | `jq` for plugins and claude.ai skills |
 | use a second Claude account and keep my sessions, or find a recent session again | [claude-accounts](ai/claude-accounts/) | Claude Code, Python 3, `jq` |
 | **Development** | | |
